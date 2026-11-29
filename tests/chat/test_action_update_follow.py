@@ -6,7 +6,14 @@ from collections.abc import AsyncIterator
 import pytest
 
 from app.chat import rules, tools
-from app.chat.clients import FOLLOW_ROUNDS, TOOL_LIMIT, AnthropicToolAgent, ReadMore, ToolDecision
+from app.chat.clients import (
+    FOLLOW_ROUNDS,
+    TOOL_LIMIT,
+    AnthropicToolAgent,
+    ReadMore,
+    ScopeVerdict,
+    ToolDecision,
+)
 from app.chat.service import ACTION_SHOWN, READ_EMPTY_CARD_MESSAGE, READ_EMPTY_MESSAGE
 from tests.chat.test_action import send
 from tests.chat.test_llm_clients import MODEL, FakeAnthropic, sse
@@ -52,6 +59,10 @@ class ChainAgent:
             self.results.append(second)
         for chunk in self.answer_chunks:
             yield chunk
+
+    async def scope(self, messages) -> ScopeVerdict:
+        # 바로 답 범위 판정(④ 고르기와 함께 띄움) : 늘 범위 안
+        return ScopeVerdict(True)
 
 
 # 서비스 : READ 2번 뒤 수정 카드
