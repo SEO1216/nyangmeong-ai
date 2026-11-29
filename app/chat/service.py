@@ -25,6 +25,7 @@ from app.chat.clients import (
     ImageIntentJudge,
     ReadMore,
     RegisterExtractor,
+    ScopeVerdict,
     TitleGenerator,
     ToolAgent,
     ToolDecision,
@@ -515,13 +516,19 @@ async def judge_tools(
     # 프로그래밍식 도구 호출 시험 : 코드 안 READ와 그 뒤 READ 답변이 같은 반려동물·번호 칸을 씀
     follow = _ptc_follow(agent, text, read)
     started = time.monotonic()
+    # 범위 판정 동시 시작(2026-11-29 ④) : 글로 답할지 모르므로 판정할 턴이면 고르기와 함께 띄움
+    scoped = carry is None and not priors and not rules.is_small_talk(text)
+    scope_task = asyncio.create_task(agent.scope(context)) if scoped else None
     try:
         async with asyncio.timeout(first_token_sec):
             if carry is not None:
                 decision = await agent.resume(context, carry.notes, max_tokens, today)
             else:
                 decision = await agent.decide(context, max_tokens, today, **_code_kw(agent, follow))
-    except (ClassifyError, TimeoutError) as error:
+    except BaseException as error:
+        _cancel(scope_task)
+        if not isinstance(error, (ClassifyError, TimeoutError)):
+            raise
         if isinstance(error, TimeoutError):
             # LLM 오류(ClassifyError)는 클라이언트가 로그, 시간 초과는 취소라 여기서 한 줄
             turnlog.tag(turnlog.TIMEOUT)
@@ -537,14 +544,15 @@ async def judge_tools(
         # 이어 간 고르기 뒤 답변·이어 고르기도 같은 메시지(원래 질문 + 진행 기록)로
         context = with_notes(context, carry.notes)
     if decision.call is not None:
+        _cancel(scope_task)
         turnlog.picked(decision.call.name)
-    elif (
-        decision.text is not None and carry is None and not priors and not rules.is_small_talk(text)
-    ):
+    elif decision.text is not None and scope_task is not None:
         left = first_token_sec - (time.monotonic() - started)
-        out = await _scope_out(agent, context, decision.text, left)
+        out = await _scope_out(scope_task, decision.text, left)
         if out is not None:
             return out
+    else:
+        _cancel(scope_task)
     judged = _tool_judged(
         text, context, agent, decision, max_tokens, today, read, prior, now, priors, follow
     )
@@ -673,18 +681,27 @@ def _chained_card(
     return nxt
 
 
+def _cancel(task: "asyncio.Task | None") -> None:
+    # 범위 판정이 필요 없어진 턴(도구를 고름·고르기 장애) : 돌던 판정 요청을 끊음
+    if task is not None and not task.done():
+        task.cancel()
+
+
 async def _scope_out(
-    agent: ToolAgent, context: list[dict], stream: AsyncIterator[str], left: float
+    task: "asyncio.Task[ScopeVerdict | None]", stream: AsyncIterator[str], left: float
 ) -> "Judged | None":
     """바로 답 범위 판정(2026-11-29 ③) : 범위 밖이면 바로 답 글을 버리고 범위 밖 FALLBACK
+    - task : 고르기와 함께 띄운 판정(④). 남은 시간 안에서 결과를 기다림
     판정 장애·시간 초과(첫 글자 제한의 남은 시간)면 None : 바로 답 그대로(막는 쪽 오류 방지)"""
     if left <= 0:
+        _cancel(task)
         logger.info("범위 판정 건너뜀: 첫 글자 제한 남은 시간 없음")
         return None
     try:
         async with asyncio.timeout(left):
-            verdict = await agent.scope(context)
+            verdict = await task
     except TimeoutError:
+        _cancel(task)
         logger.warning("범위 판정 시간 초과(%.2g초): 바로 답 그대로", left)
         return None
     if verdict is None or verdict.in_scope:

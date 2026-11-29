@@ -1,10 +1,12 @@
 """바로 답 범위 판정(SCR-AIM-004 ③, 2026-11-29) : 도구 없이 글로 답한 턴만 범위를 한 번 더 묻는다"""
 
 import asyncio
+import contextlib
+import time
 from datetime import date
 
 from app.chat import clients
-from app.chat.clients import ScopeOutput, scope_messages
+from app.chat.clients import ClassifyError, ScopeOutput, ScopeVerdict, scope_messages
 from app.chat.schemas import IntentKind
 from app.chat.service import Judged, judge_tools
 from tests.chat.fakes import FakeToolAgent
@@ -92,6 +94,119 @@ def test_도구를_고른_턴이면_범위_판정을_부르지_않아야_한다(
 
     assert judged.intent.kind is IntentKind.FALLBACK
     assert agent.scopes == []
+
+
+class SlowAgent(FakeToolAgent):
+    """고르기에 지연을 두고, 판정이 끝났는지·취소됐는지 기록(범위 판정 동시 시작 ④)"""
+
+    def __init__(self, *args, decide_delay: float = 0, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.decide_delay = decide_delay
+        self.scope_cancelled = False
+
+    async def decide(self, messages, max_tokens, today, **kwargs):
+        await asyncio.sleep(self.decide_delay)
+        return await super().decide(messages, max_tokens, today)
+
+    async def scope(self, messages: list[dict]) -> ScopeVerdict | None:
+        try:
+            return await super().scope(messages)
+        except asyncio.CancelledError:
+            self.scope_cancelled = True
+            raise
+
+
+async def _judge_left(text: str, agent: FakeToolAgent) -> tuple[Judged | None, list]:
+    # 판정 뒤 이벤트 루프에 남은 task(현재 task 제외)도 돌려줌 : 끊기지 않은 판정 요청 확인
+    context = [{"role": "user", "content": text}]
+    judged = None
+    with contextlib.suppress(ClassifyError):
+        judged = await judge_tools(text, context, agent, 4500, TODAY, 5.0)
+    await asyncio.sleep(0)
+    left = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+    return judged, left
+
+
+def test_판정과_고르기가_동시에_돌면_바로_답_턴은_둘의_합이_아니라_긴_쪽만큼_걸려야_한다():
+    # Arrange
+    agent = SlowAgent(texts=("포도는 ",), decide_delay=0.3, scope_delay=0.3)
+
+    # Act
+    started = time.monotonic()
+    judged = _judge("강아지 포도 먹어도 돼?", agent)
+    took = time.monotonic() - started
+
+    # Assert
+    assert judged.intent.kind is IntentKind.SEARCH
+    assert len(agent.scopes) == 1
+    assert took < 0.5
+
+
+def test_도구를_고르면_함께_띄운_범위_판정이_취소돼야_한다():
+    # Arrange
+    raw = {"unclear": False, "message": REFUSAL}
+    agent = SlowAgent("decline", raw, decide_delay=0.05, scope_out=True, scope_delay=1)
+
+    # Act
+    judged, left = asyncio.run(_judge_left("주식 추천해 줘", agent))
+
+    # Assert
+    assert judged is not None
+    assert judged.intent.kind is IntentKind.FALLBACK
+    assert judged.message == REFUSAL
+    assert agent.scope_cancelled is True
+    assert left == []
+
+
+def test_고르기가_장애면_함께_띄운_범위_판정이_남지_않아야_한다():
+    # Arrange
+    agent = SlowAgent(fail=True, decide_delay=0.05, scope_delay=1)
+
+    # Act
+    _, left = asyncio.run(_judge_left("강아지 이름 추천해줘", agent))
+
+    # Assert
+    assert agent.scope_cancelled is True
+    assert left == []
+
+
+def test_고르기가_시간_초과면_함께_띄운_범위_판정이_남지_않아야_한다():
+    # Arrange
+    agent = SlowAgent(texts=("답해요.",), decide_delay=0.3, scope_delay=1)
+
+    async def run() -> list:
+        context = [{"role": "user", "content": "강아지 이름 추천해줘"}]
+        with contextlib.suppress(ClassifyError):
+            await judge_tools("강아지 이름 추천해줘", context, agent, 4500, TODAY, 0.05)
+        await asyncio.sleep(0)
+        return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+
+    # Act
+    left = asyncio.run(run())
+
+    # Assert
+    assert agent.scope_cancelled is True
+    assert left == []
+
+
+def test_판정이_남은_시간을_넘기면_판정_요청이_끊겨야_한다():
+    # Arrange
+    agent = SlowAgent(texts=("답해요.",), scope_out=True, scope_delay=1)
+
+    async def run() -> tuple[Judged, list]:
+        context = [{"role": "user", "content": "강아지 이름 추천해줘"}]
+        judged = await judge_tools("강아지 이름 추천해줘", context, agent, 4500, TODAY, 0.05)
+        await asyncio.sleep(0)
+        left = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+        return judged, left
+
+    # Act
+    judged, left = asyncio.run(run())
+
+    # Assert
+    assert judged.intent.kind is IntentKind.SEARCH
+    assert agent.scope_cancelled is True
+    assert left == []
 
 
 def test_판정_메시지는_앞_대화와_지금_메시지를_글로만_담아야_한다():
