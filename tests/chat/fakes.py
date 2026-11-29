@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import json
 import re
@@ -5,7 +6,14 @@ from collections.abc import AsyncIterator
 from datetime import date
 
 from app.chat import catalog, rules, tools
-from app.chat.clients import FOLLOW_ROUNDS, ClassifyError, ReadMore, ToolDecision, with_notes
+from app.chat.clients import (
+    FOLLOW_ROUNDS,
+    ClassifyError,
+    ReadMore,
+    ScopeVerdict,
+    ToolDecision,
+    with_notes,
+)
 from app.core.backend import external_error
 
 TITLE_LENGTH = 30
@@ -62,6 +70,10 @@ class FakeToolAgent:
         follow_tool: str | None = None,
         follow_raw: dict | None = None,
         follows: tuple[tuple[str, dict], ...] = (),
+        scope_out: bool = False,
+        scope_message: str | None = None,
+        scope_fail: bool = False,
+        scope_delay: float = 0,
     ) -> None:
         self.tool = tool
         self.raw = raw or {}
@@ -75,6 +87,12 @@ class FakeToolAgent:
         self.results: list[str | None] = []
         # 이어 가기(agent-continue)로 받은 진행 기록
         self.resumes: list[str] = []
+        # 바로 답 범위 판정(③) : 기본은 범위 안. scope_out이면 범위 밖, scope_fail이면 장애(None)
+        self.scope_out = scope_out
+        self.scope_message = scope_message
+        self.scope_fail = scope_fail
+        self.scope_delay = scope_delay
+        self.scopes: list[list[dict]] = []
 
     async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
         self.decides.append((messages, today))
@@ -106,6 +124,16 @@ class FakeToolAgent:
                     break
         for chunk in self.answer_chunks:
             yield chunk
+
+    async def scope(self, messages: list[dict]) -> ScopeVerdict | None:
+        self.scopes.append(messages)
+        if self.scope_delay:
+            await asyncio.sleep(self.scope_delay)
+        if self.scope_fail:
+            return None
+        if self.scope_out:
+            return ScopeVerdict(False, self.scope_message)
+        return ScopeVerdict(True)
 
     async def resume(
         self, messages: list[dict], notes: str, max_tokens: int, today: date

@@ -514,6 +514,7 @@ async def judge_tools(
     context = with_cards(context, priors)
     # 프로그래밍식 도구 호출 시험 : 코드 안 READ와 그 뒤 READ 답변이 같은 반려동물·번호 칸을 씀
     follow = _ptc_follow(agent, text, read)
+    started = time.monotonic()
     try:
         async with asyncio.timeout(first_token_sec):
             if carry is not None:
@@ -537,6 +538,13 @@ async def judge_tools(
         context = with_notes(context, carry.notes)
     if decision.call is not None:
         turnlog.picked(decision.call.name)
+    elif (
+        decision.text is not None and carry is None and not priors and not rules.is_small_talk(text)
+    ):
+        left = first_token_sec - (time.monotonic() - started)
+        out = await _scope_out(agent, context, decision.text, left)
+        if out is not None:
+            return out
     judged = _tool_judged(
         text, context, agent, decision, max_tokens, today, read, prior, now, priors, follow
     )
@@ -663,6 +671,27 @@ def _chained_card(
         logger.info("같은 쓰기 도구 같은 값 버림: %s", call.name)
         return None
     return nxt
+
+
+async def _scope_out(
+    agent: ToolAgent, context: list[dict], stream: AsyncIterator[str], left: float
+) -> "Judged | None":
+    """바로 답 범위 판정(2026-11-29 ③) : 범위 밖이면 바로 답 글을 버리고 범위 밖 FALLBACK
+    판정 장애·시간 초과(첫 글자 제한의 남은 시간)면 None : 바로 답 그대로(막는 쪽 오류 방지)"""
+    if left <= 0:
+        logger.info("범위 판정 건너뜀: 첫 글자 제한 남은 시간 없음")
+        return None
+    try:
+        async with asyncio.timeout(left):
+            verdict = await agent.scope(context)
+    except TimeoutError:
+        logger.warning("범위 판정 시간 초과(%.2g초): 바로 답 그대로", left)
+        return None
+    if verdict is None or verdict.in_scope:
+        return None
+    logger.info("범위 판정: 바로 답을 범위 밖으로 바꿈")
+    await _drop_text(stream)
+    return Judged(Intent(kind=IntentKind.FALLBACK), out_of_scope=True, message=verdict.message)
 
 
 async def _drop_text(stream: AsyncIterator[str]) -> None:
