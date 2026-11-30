@@ -440,7 +440,9 @@ async def get_conversation(repo: ConversationRepository, room_sn: int) -> Conver
     # 요약 칸(내부용)은 React 응답에서 뺌 (2026-11-24)
     room = await repo.get_room(room_sn)
     inner = room.model_dump(exclude={"smry_cn", "smry_end_msg_seq"})
-    return ConversationDetail.model_validate(inner)
+    detail = ConversationDetail.model_validate(inner)
+    # 인식 실패 영수증 번호 숨은 줄은 뗌 (2026-11-30)
+    return detail.model_copy(update={"messages": [_shown(m) for m in detail.messages]})
 
 
 async def delete_conversation(repo: ConversationRepository, room_sn: int) -> None:
@@ -1967,6 +1969,10 @@ async def _run_turn(
         trace.turn = turn
         trace.key = agent_key
         trace.done_before = done_before(turn, ai.context_turns)
+        # 대화 속 인식 실패 영수증 번호 : 검진기록 카드 경로 번호로 쓸 수 있게 (2026-11-30)
+        numbers = receipt_numbers_before(turn, ai.context_turns)
+        if numbers:
+            trace.seen0.setdefault(RECEIPT_NUMBER_KEY, set()).update(numbers)
         if register is not None and turn.draft is not None:
             # FN-AIM-012-05·10 : 초안이 있으면 이 메시지로 칸 채움·수정
             # 뽑힌 칸이 없으면 일반 판정
@@ -2850,6 +2856,41 @@ RECEIPT_MESSAGES = {
 }
 
 
+# 인식 실패 영수증 번호 숨은 줄 (2026-11-30 frontend-50) : 저장 글 끝에 붙여 LLM 맥락에만 남기고
+# 회원에게 주는 곳(방 조회·receipt-result·receipt-card 응답)에서는 뗀다
+RECEIPT_NUMBER_KEY = "recptSn"
+_RECEIPT_NUMBER = re.compile(r"^\(영수증 번호 (\d+)\)$", re.M)
+_RECEIPT_NUMBER_STRIP = re.compile(r"\n*^\(영수증 번호 \d+\)$", re.M)
+
+
+def with_receipt_number(text: str, result: ReceiptResult, recpt_sn: int | None) -> str:
+    # 추출 0건(FAILED)이고 번호가 있을 때만
+    if result is not ReceiptResult.FAILED or recpt_sn is None:
+        return text
+    # 회원에게 보이지 않는 줄이라 문구 상수(turnlog 표)로 두지 않음
+    return f"{text}\n\n(영수증 번호 {recpt_sn})"
+
+
+def hide_receipt_number(text: str) -> str:
+    return _RECEIPT_NUMBER_STRIP.sub("", text)
+
+
+def _shown(message: ConversationMessage) -> ConversationMessage:
+    text = hide_receipt_number(message.cnvrs_cn)
+    return message if text == message.cnvrs_cn else message.model_copy(update={"cnvrs_cn": text})
+
+
+def receipt_numbers_before(turn: "Turn", turns: int) -> set[int]:
+    """이력(build_context와 같은 범위, 요약 앞은 뺌)의 AI 메시지 숨은 줄 영수증 번호"""
+    context = build_context(turn.messages, turn.question.msg_seq, turns, None, turn.summary_end)
+    return {
+        int(match.group(1))
+        for message in context
+        if message["role"] == "assistant"
+        for match in _RECEIPT_NUMBER.finditer(str(message["content"]))
+    }
+
+
 def receipt_result_message(request: ReceiptResultRequest) -> str:
     # FN-AIM-013-09 : 결과 요약 한 줄, 다시 열면 버튼 없이 이 글만 표시
     if request.result is not ReceiptResult.RECOGNIZED:
@@ -2871,8 +2912,9 @@ async def save_receipt_result(
     saved = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
-    saved.append(await repo.add_message(room_sn, ROLE_AI, receipt_result_message(request)))
-    return saved
+    text = with_receipt_number(receipt_result_message(request), request.result, request.recpt_sn)
+    saved.append(await repo.add_message(room_sn, ROLE_AI, text))
+    return [_shown(message) for message in saved]
 
 
 # 대화창 영수증 저장 카드 (SCR-AIM-013, 2026-11-27)
@@ -3153,11 +3195,13 @@ async def save_receipt_card(
                 lines += _missing_lines([card]) or [ACTION_ASK_CONFIRM]
                 logger.info("영수증 저장 카드: %d줄 약 못 실음 %d", len(rows), skipped)
     text = await analysis_text(agent, lines[:1], lines[1:], card)
+    text = with_receipt_number(text, request.result, request.recpt_sn)
     saved: list[ConversationMessage] = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
     saved.append(await repo.add_message(room_sn, ROLE_AI, text))
-    return ReceiptCardResult(messages=saved, action=card, no_card_reason=reason)
+    shown = [_shown(message) for message in saved]
+    return ReceiptCardResult(messages=shown, action=card, no_card_reason=reason)
 
 
 # 대화창 가계부 영수증 지출 등록 카드 (SCR-AIM-013, 2026-11-27)
