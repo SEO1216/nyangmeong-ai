@@ -106,7 +106,7 @@ def test_READ_결과로_삭제_카드와_대상_글을_만든다(client, java):
     assert "'삭제해 줘'" in agent.results[1]
     # 카드 턴 저장 글(돌려받은 카드를 다시 띄울 때) : 고칠 칸이 없어 확인 말 안내만
     assert action_ask_message(ActionCard.model_validate(action)) == (
-        f"이렇게 할까요?\n초코 건강 일지 삭제 — {TARGET}\n{ACTION_ASK_DELETE}"
+        f"초코 건강 일지 삭제 — {TARGET}\n{ACTION_ASK_DELETE}"
     )
 
 

@@ -44,7 +44,8 @@ def test_병원_일정_요청은_일정_등록_API를_부르는_확인_카드여
     assert evs[0][1]["kind"] == "ACTION"
     done = evs[-1][1]
     assert done["card"] is None
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?")  # 2026-11-13
+    # 2026-11-13, 2026-11-30 추가-1 "이렇게 할까요?" 틀 없앰
+    assert done["message"]["cnvrsCn"].startswith("초코 일정 등록 — 병원")
     action = done["action"]
     assert (action["tool"], action["label"]) == ("draft_schedule", "일정 등록")
     assert action["call"] == {"method": "POST", "path": "/api/pets/{petSn}/care-schedules"}

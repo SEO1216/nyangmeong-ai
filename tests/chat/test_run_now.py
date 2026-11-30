@@ -104,7 +104,7 @@ def test_동사_없는_말은_지금처럼_확인을_안내한다(client, java):
     done = done_of(send(client, room, "초코 오늘 8시 반 체중 4.2kg"))
 
     assert done["execute"] is False
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?")
+    assert done["message"]["cnvrsCn"].startswith("초코 건강 일지 기록 — 체중")
     assert "'등록해 줘'" in done["message"]["cnvrsCn"]
 
 

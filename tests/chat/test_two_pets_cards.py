@@ -58,8 +58,8 @@ def test_다른_이름이_둘이면_이름마다_같은_값의_카드를_한_장
     assert all(card["missing"] == [] for card in cards)
     assert done["action"] == cards[0]
     lines = done["message"]["cnvrsCn"].split("\n")
-    assert lines[1].startswith("1. 봄이 건강 일지 기록 — ")
-    assert lines[2].startswith("2. 누리 건강 일지 기록 — ")
+    assert lines[0].startswith("1. 봄이 건강 일지 기록 — ")
+    assert lines[1].startswith("2. 누리 건강 일지 기록 — ")
 
 
 def test_이름이_넷이면_나누지_않고_한_장에_말한_아이들_칩이어야_한다(client, java):

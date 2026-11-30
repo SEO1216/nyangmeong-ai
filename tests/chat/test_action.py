@@ -1,7 +1,7 @@
 import pytest
 
 from app.chat import rules
-from app.chat.service import ACTION_SHOWN
+from app.chat.service import ACTION_SHOWN, DISCLAIMER
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import FakeToolAgent
 from tests.chat.test_messages import MessageJava, deltas, events, names
@@ -80,7 +80,8 @@ def test_건강_일지_요청은_ACTION_카드에_Java_칸과_검증한_값을_�
     assert action["params"]["petSn"]["in"] == "path"
     assert {"field": "rcdNvl", "when": "dailyRcdIdctCd", "equals": WEIGHT} in action["rules"]
     assert evs[1][1]["card"] is None
-    assert evs[1][1]["message"]["cnvrsCn"].startswith("이렇게 할까요?")  # 2026-11-13 채팅으로 확인
+    # 2026-11-13 채팅으로 확인, 2026-11-30 추가-1 "이렇게 할까요?" 틀 없앰
+    assert evs[1][1]["message"]["cnvrsCn"].startswith("초코 건강 일지 기록 — 체중")
     assert len(java.ai_messages(room)) == 1
 
 
@@ -235,7 +236,10 @@ def test_케어_목록을_읽은_뒤_고른_완료_체크는_목록에_나온_�
     assert action["input"] == {"petSn": CHOCO} | expected
     assert action["missing"] == ([] if expected else ["careArtclSn"])
     # 케어 항목 조회는 고지 READ가 아님(2026-11-11, 도구 notice)
-    assert deltas(evs) == "안내서대로 답할게요."
+    # 2026-11-30 추가-2 : 가짜 답 글에 카드 값·확인 말이 없어 고정 카드 글을 덧붙임
+    text = deltas(evs)
+    assert text.startswith("안내서대로 답할게요.\n\n초코 케어 완료 체크")
+    assert DISCLAIMER not in text
 
 
 def test_읽기만_한_답변에는_확인_카드가_없어야_한다(client, java):
