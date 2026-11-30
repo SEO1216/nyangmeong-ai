@@ -284,8 +284,11 @@ CARD_TEXT_SYSTEM = (
     "반려동물 케어 앱의 AI 매니저가 회원에게 보낼 글을 쓴다. "
     "회원의 말로 쓰기 카드(일정 등록·기록 수정·삭제 등)를 만들었고, 초안 글과 카드 내용을 받는다.\n"
     "- 초안의 뜻을 바꾸지 않고 앞 대화에 맞게 자연스러운 한국어 존댓말로 다시 쓴다.\n"
-    "- 초안에 든 값(날짜·시각·숫자·이름·금액·단위), 비어 있는 칸 이름, 따옴표 안의 확인 말"
-    "(예: '등록해 줘')은 빼거나 바꾸지 않고 그대로 쓴다.\n"
+    "- 초안에 든 값(날짜·시각·숫자·이름·금액·단위)과 비어 있는 칸 이름은 빼거나 바꾸지 않고 "
+    "그대로 쓴다.\n"
+    # 2026-11-30 추가-3 : 따옴표 확인 말은 삭제 카드만 강제(확인은 run_card LLM이 판단)
+    "- 삭제 카드의 따옴표 확인 말('삭제해 줘')은 그대로 쓴다. 그 밖의 확인 안내는 "
+    "'이대로 등록할까요?'처럼 앞 대화에 맞게 자연스럽게 물어도 된다.\n"
     "- 날짜·시각은 초안 표기(예: '11-30(월) 15:00') 그대로 쓰고 '11월 30일'·'3시'로 바꾸지 않는다. "
     "칸 이름은 띄어쓰기까지 초안 그대로 쓴다.\n"
     "- 카드에 없는 값을 지어내지 않고, 이미 실행됐다고 말하지 않는다.\n"
@@ -303,10 +306,29 @@ CARD_RUN_NOTE = (
     "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다."
 )
 CARD_ASK_NOTE = "확인 카드 글이다: 회원의 확인을 기다린다는 뜻으로 쓴다."
+# 삭제가 아닌 확인 카드 글 (2026-11-30 추가-3) : 따옴표 확인 말을 옮기지 않고 자연스럽게 묻게
+CARD_ASK_FREE_NOTE = (
+    "확인 카드 글이다: 아직 저장 전이고 회원의 확인을 기다린다. "
+    "초안의 \"'…해 줘'라고 말해 주세요\" 문장은 옮기지 말고 '이대로 등록할까요?'처럼 "
+    "앞 대화에 맞게 자연스럽게 묻는다. '…할게요'·'잡아 둘게요'처럼 이미 하겠다고 말하지 않는다."
+)
+# 고정 안내 글 다시 쓰기 (2026-11-30 자율성 ② 추가-2) : 확인·취소 말 응답·대상 못 찾음·장애 안내
+CARD_GUIDE_NOTE = (
+    "안내 글이다: 초안의 뜻 그대로 한두 문장으로 짧게 다시 쓴다. "
+    "초안에 없는 일을 하겠다거나 했다고 말하지 않는다."
+)
+# 분석 카드 글 (2026-11-30 추가-2 D) : 머리 줄은 이미 보임, 줄 항목은 그대로
+CARD_ANALYSIS_NOTE = (
+    "분석 결과 카드 글이다: [앞 대화]의 머리 줄은 회원에게 이미 보였으니 그 병원·날짜·금액을 "
+    "되풀이하지 않는다. '- '로 시작하는 줄은 한 글자도 고치지 않고 그대로 둔다. "
+    "그 밖의 안내 문장은 초안을 글자 그대로 되풀이하지 말고 자연스럽게 다시 쓴다. "
+    "비어 있는 칸이 있으면 그 칸을 말로 알려 달라고 하고, 그대로 진행·저장하겠다고 하지 않는다. "
+    "'~요'체로 쓴다."
+)
 
 
 def card_text_messages(
-    messages: list[dict], draft: str, cards: list[dict], run: bool
+    messages: list[dict], draft: str, cards: list[dict], run: bool, note: str | None = None
 ) -> list[dict]:
     # 범위 판정처럼 글 메시지만 앞 대화로, 초안·카드를 붙인 한 user 메시지로
     said = [
@@ -325,7 +347,7 @@ def card_text_messages(
             json.dumps(cards, ensure_ascii=False),
             "[초안]",
             draft,
-            CARD_RUN_NOTE if run else CARD_ASK_NOTE,
+            note or (CARD_RUN_NOTE if run else CARD_ASK_NOTE),
         ]
     )
     return [{"role": "user", "content": body}]
@@ -491,8 +513,14 @@ class ToolAgent(Protocol):
     async def scope(self, messages: list[dict]) -> ScopeVerdict | None: ...
 
     # 쓰기 카드 글(2026-11-29 ⑤) : 고정 글 초안·카드 내용으로 다시 쓴 글, 장애·빈 글이면 None
+    # note : 초안 뒤 지시(없으면 run에 따라 바로 실행·확인 카드 글), 2026-11-30 추가-2
     async def card_text(
-        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+        self,
+        messages: list[dict],
+        draft: str,
+        cards: list[dict],
+        run: bool,
+        note: str | None = None,
     ) -> str | None: ...
 
 
@@ -554,6 +582,15 @@ TOOL_RULES = (
     # 한 메시지 여러 명령 ② (2026-11-19) : 쓰기 도구는 하나씩, 카드 결과 뒤 남은 쓰기 도구
     "- 한 메시지에 쓰기 요청(기록·등록·수정·삭제)이 여럿이면 앞의 것 하나를 부르고, "
     "확인 카드 결과를 받은 뒤 남은 쓰기 요청의 도구를 부른다. 남은 것이 없으면 글을 쓰지 않는다.\n"
+    # 쓰기 실행 (2026-11-30 자율성 ②) : 바로 실행·이어 가기를 정규식 대신 LLM이 도구 인자로
+    "- 쓰기 실행: 쓰기 도구를 부를 때 run_now·then_more를 늘 채운다. run_now는 회원이 그 "
+    "기록·일정·항목을 해 달라고 명령하거나 부탁했으면 true다('기록해 줘'·'만들어 줘'·"
+    "'잡아 놔'·'넣어 줘'·'적어 둬'·'해 둘래?'·'해 줄 수 있어?'·'…4kg 기록'). "
+    "'만들어 줘'는 확인할 카드를 만들라는 말이 아니라 그 일을 하라는 명령이다. "
+    "할지 묻거나 제안·허락을 구하는 말('잡아 둘까?'·'기록해도 돼?')이나 "
+    "값만 말한 것('코코 체중 4.2kg')만 false다. "
+    "이 쓰기 뒤 같은 메시지에 남은 일(조회·비교·다른 쓰기)이 있으면 then_more는 true, "
+    "이 쓰기로 메시지의 일이 끝나면 false다.\n"
     "- 기록을 읽어 답한 뒤 회원이 다른 반려동물 이름만 말해도 같은 읽기 도구를 다시 부른다.\n"
     "- 읽기 결과의 '조회한 반려동물'을 답에 밝히고, "
     "결과에 없는 반려동물 기준이라고 말하지 않는다.\n"
@@ -1049,7 +1086,12 @@ class AnthropicToolAgent:
         return ScopeVerdict(output.in_scope, None if output.in_scope else message)
 
     async def card_text(
-        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+        self,
+        messages: list[dict],
+        draft: str,
+        cards: list[dict],
+        run: bool,
+        note: str | None = None,
     ) -> str | None:
         started = time.monotonic()
         try:
@@ -1057,7 +1099,7 @@ class AnthropicToolAgent:
                 model=self.model,
                 max_tokens=LLM_MAX_TOKENS,
                 system=CARD_TEXT_SYSTEM,
-                messages=card_text_messages(messages, draft, cards, run),
+                messages=card_text_messages(messages, draft, cards, run, note),
                 output_config={"effort": LLM_EFFORT},
             )
         except (anthropic.APIError, httpx2.HTTPError) as error:

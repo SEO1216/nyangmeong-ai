@@ -32,8 +32,10 @@ class RewriteAgent(FakeToolAgent):
         super().__init__(tool, raw or WEIGHT_RAW)
         self.rewrite = rewrite
 
-    async def card_text(self, messages, draft, cards, run):
+    async def card_text(self, messages, draft, cards, run, note=None):
+        # note : 삭제가 아닌 확인 카드 글 지시(추가-3) 등
         self.card_texts.append((draft, cards, run))
+        self.card_notes.append(note)
         return self.rewrite(draft)
 
 
@@ -122,14 +124,16 @@ def test_초안의_숫자가_빠진_LLM_글이면_고정_글을_저장해야_한
     assert saved == draft
 
 
-def test_확인_말이_빠진_확인_카드_글이면_고정_글을_저장해야_한다(client, java):
+def test_확인_말이_빠진_확인_카드_글도_삭제가_아니면_LLM_글을_저장해야_한다(client, java):
+    # 2026-11-30 자율성 ② 추가-3 : 따옴표 확인 말 강제는 삭제 카드만(전에는 고정 글)
     agent = RewriteAgent(lambda draft: draft.replace("'등록해 줘'라고 말해", "말해"))
 
     _, saved = _turn(client, java, agent, ASK_SAID)
 
     [(draft, _, _)] = agent.card_texts
     assert "'등록해 줘'" in draft
-    assert saved == draft
+    assert saved != draft
+    assert "'등록해 줘'" not in saved
 
 
 def test_이렇게_할까요_틀_문장으로_쓴_확인_카드_글이면_고정_글을_저장해야_한다(client, java):
@@ -143,7 +147,8 @@ def test_이렇게_할까요_틀_문장으로_쓴_확인_카드_글이면_고정
     assert "할까요" not in saved
 
 
-def test_같은_쓰기_반복_확인_글은_LLM을_부르지_않아야_한다(client, java, monkeypatch):
+def test_같은_쓰기_반복_확인_글도_LLM이_다시_써야_한다(client, java, monkeypatch):
+    # 2026-11-30 자율성 ② 추가-2 C : 반복 안내 글도 고정 글 대신 LLM 글(전에는 LLM을 부르지 않음)
     monkeypatch.setenv("AGENT_STATE_KEY", KEY)
     get_settings.cache_clear()
     room = _saved_once(client, java)
@@ -153,7 +158,10 @@ def test_같은_쓰기_반복_확인_글은_LLM을_부르지_않아야_한다(cl
     done = done_of(send(client, room, RUN_SAID))
 
     assert not done.get("execute")
-    assert agent.card_texts == []
+    [(draft, _, run)] = agent.card_texts
+    assert draft.startswith("방금 같은 기록을 저장했어요.")
+    assert run is False
+    assert done["message"]["cnvrsCn"] == LEAD + draft
 
 
 def _card(client, java) -> ActionCard:

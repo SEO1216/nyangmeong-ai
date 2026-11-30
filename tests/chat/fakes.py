@@ -25,6 +25,118 @@ RECEIPT_TOOL = "draft_receipt_save"
 # 기본 가짜 도구 고르기가 질문으로 보는 표현
 QUESTION = re.compile(r"[?？]|뭐|왜|어떻게|알려|어때|될까|되나|나요|까요")
 
+# [가짜 쓰기 판정] 실제 도구 고르기 LLM이 쓰기 도구 인자 run_now·then_more를 채우는 것을 흉내
+# (2026-11-30 자율성 ②). 앱에서 지운 옛 문장 규칙(commands_now·agent_command·agent_pending)을
+# 테스트 쪽 가짜 LLM으로 옮김. 테스트가 raw에 두 칸을 주면 그 값을 씀
+_RUN_HA = r"(등록|수정|변경|저장|추가|기록|체크|완료|삭제|구매|지정|수락|거절|종료)"
+_RUN_EO = r"(바꿔|바꾸어|고쳐|넣어|적어|남겨|지워|없애|올려|잡아|만들어)"
+_RUN_ASK = r"(해줄래|해줄래요|해주실래요|줄래|줄래요|주실래요)"
+_RUN_HA_TAIL = rf"(해줘|해줘요|해주세요|해주라|해둬|해놔|해|해요|하자|ㄱ|{_RUN_ASK})"
+_RUN_EO_TAIL = rf"(줘|줘요|주세요|주라|둬|놔|요|{_RUN_ASK})?"
+_RUN_BUY = rf"사(줘|줘요|주세요|주라|{_RUN_ASK})"
+_RUN_NOW = re.compile(rf"(?:{_RUN_HA}{_RUN_HA_TAIL}|{_RUN_EO}{_RUN_EO_TAIL}|{_RUN_BUY}|기록)$")
+_RUN_ASKING = re.compile(rf"{_RUN_ASK}$")
+_AGENT_LINK = (
+    r"(하고|한\s*뒤|한\s*다음|하고\s*나서|그리고|고\s*나서|만들고|넣고|바꾸고|고치고|지우고|잡고)"
+)
+_AGENT_MORE = re.compile(
+    _AGENT_LINK
+    + r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었|넣어|추가|등록|기록|만들어|바꿔|수정)"
+)
+_AGENT_ASK = re.compile(_AGENT_LINK + r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었)")
+_AGENT_COMMAND = re.compile(
+    r"(기록하|등록하|추가하|수정하|변경하|삭제하|체크하|저장하|만들|넣|바꾸|고치|지우|잡)고"
+)
+_DONE_NOTE = "- 실행 완료:"
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s.!~?ㅎㅋ^]+", "", text)
+
+
+def fake_run_now(text: str) -> bool:
+    """가짜 LLM run_now : 쓰기 명령형 문장, 또는 쓰기 동사 뒤 다른 일이 이어지는 명령"""
+    compact = _compact(text)
+    command = _RUN_NOW.search(compact) is not None
+    if not command:
+        command = (
+            _AGENT_COMMAND.search(compact) is not None and _AGENT_MORE.search(text) is not None
+        )
+    if not command:
+        return False
+    return not text.rstrip().endswith("?") or _RUN_ASKING.search(compact) is not None
+
+
+def fake_then_more(text: str, executed: int) -> bool:
+    """가짜 LLM then_more : 쓰기 뒤 묻는 말이 있거나 문장의 쓰기 동사가 executed보다 많음"""
+    if _AGENT_MORE.search(text) is None:
+        return False
+    return _AGENT_ASK.search(text) is not None or rules.write_count(text) > executed
+
+
+def user_text(messages: list[dict]) -> str:
+    """도구 고르기 메시지의 회원 말 : 떠 있는 카드 알림·이어 가기 진행 기록을 뗀 마지막 회원 글"""
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        content = message["content"]
+        blocks = (
+            [content]
+            if isinstance(content, str)
+            else [
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+        )
+        for block in blocks:
+            text = said_text(block).split(rules.AGENT_NOTES_HEAD, 1)[0].strip()
+            if text:
+                return text
+    return ""
+
+
+def _executed(messages: list[dict]) -> int:
+    # 이어 가기 진행 기록의 실행 완료 줄 + 이 턴 회원 글 뒤 이미 고른 쓰기 도구 수
+    done = 0
+    picked = 0
+    for message in messages:
+        content = message.get("content")
+        texts = (
+            [content]
+            if isinstance(content, str)
+            else [
+                b.get("text", "")
+                for b in content or []
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+        )
+        done += sum(text.count(_DONE_NOTE) for text in texts)
+        if message.get("role") == "assistant" and isinstance(content, (list, tuple)):
+            picked += sum(
+                1
+                for b in content
+                if isinstance(b, dict)
+                and b.get("type") == "tool_use"
+                and tools.card_entry(b.get("name")) is not None
+            )
+    return done + picked
+
+
+def judged_raw(name: str | None, raw: dict, messages: list[dict]) -> dict:
+    """쓰기 도구 원 인자에 가짜 LLM 판정 칸을 채움(테스트가 준 값이 있으면 그대로)"""
+    if name is None or tools.card_entry(name) is None:
+        return raw
+    if catalog.RUN_NOW in raw and catalog.THEN_MORE in raw:
+        return raw
+    text = user_text(messages)
+    executed = _executed(messages) + 1
+    return {
+        catalog.RUN_NOW: fake_run_now(text),
+        catalog.THEN_MORE: fake_then_more(text, executed),
+        **raw,
+    }
+
 
 class FakeTitleGenerator:
     """LLM 없이 첫 메시지 앞부분을 제목으로 사용. 요약은 답변 앞부분, 받은 질문·답변 기록"""
@@ -99,6 +211,8 @@ class FakeToolAgent:
         self.card_reply = card_reply
         self.card_delay = card_delay
         self.card_texts: list[tuple[str, list[dict], bool]] = []
+        # 받은 지시(note) : None이면 카드 글 기본 지시 (추가-2)
+        self.card_notes: list[str | None] = []
 
     async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
         self.decides.append((messages, today))
@@ -108,8 +222,9 @@ class FakeToolAgent:
             return ToolDecision(text=_chunks(self.texts))
         if self.tool is None:
             return ToolDecision()
-        use = {"type": "tool_use", "id": "toolu_1", "name": self.tool, "input": self.raw}
-        return ToolDecision(call=tools.parse(self.tool, self.raw, "toolu_1"), content=(use,))
+        raw = judged_raw(self.tool, self.raw, messages)
+        use = {"type": "tool_use", "id": "toolu_1", "name": self.tool, "input": raw}
+        return ToolDecision(call=tools.parse(self.tool, raw, "toolu_1"), content=(use,))
 
     async def answer(
         self,
@@ -123,7 +238,7 @@ class FakeToolAgent:
         self.results.append(result)
         if follow is not None:
             for round_no, (name, raw) in enumerate(self.follows[:FOLLOW_ROUNDS], start=2):
-                call = tools.parse(name, raw, f"toolu_{round_no}")
+                call = tools.parse(name, judged_raw(name, raw, messages), f"toolu_{round_no}")
                 second = await follow(call)
                 self.results.append(second)
                 if not isinstance(second, ReadMore):
@@ -142,9 +257,15 @@ class FakeToolAgent:
         return ScopeVerdict(True)
 
     async def card_text(
-        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+        self,
+        messages: list[dict],
+        draft: str,
+        cards: list[dict],
+        run: bool,
+        note: str | None = None,
     ) -> str | None:
         self.card_texts.append((draft, cards, run))
+        self.card_notes.append(note)
         if self.card_delay:
             await asyncio.sleep(self.card_delay)
         return self.card_reply

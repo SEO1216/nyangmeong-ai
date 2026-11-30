@@ -15,6 +15,7 @@ from app.chat.clients import (
     ToolDecision,
 )
 from app.chat.service import ACTION_SHOWN, READ_EMPTY_CARD_MESSAGE, READ_EMPTY_MESSAGE
+from tests.chat.fakes import judged_raw
 from tests.chat.test_action import send
 from tests.chat.test_llm_clients import MODEL, FakeAnthropic, sse
 from tests.chat.test_messages import MessageJava, deltas, events
@@ -55,6 +56,7 @@ class ChainAgent:
     ) -> AsyncIterator[str]:
         self.results.append(result)
         for index, (name, raw) in enumerate(self.follows):
+            raw = judged_raw(name, raw, messages)
             second = await follow(tools.parse(name, raw, f"toolu_{index + 2}"))
             self.results.append(second)
         for chunk in self.answer_chunks:

@@ -9,11 +9,11 @@ from collections.abc import AsyncIterator
 import pytest
 
 from app.chat import agentstate, rules, tools
-from app.chat.clients import ToolDecision
+from app.chat.clients import ToolDecision, with_notes
 from app.chat.schemas import ROLE_USER
 from app.core.config import get_settings
 from tests.chat.conftest import as_member
-from tests.chat.fakes import FakeToolAgent
+from tests.chat.fakes import FakeToolAgent, fake_run_now, fake_then_more, judged_raw
 from tests.chat.test_action import AJAX, send
 from tests.chat.test_action_multi import HEALTH, HOSPITAL, SCHEDULE, WEIGHT_RAW, done_of
 from tests.chat.test_messages import MessageJava, events, names
@@ -44,18 +44,20 @@ class ContinueAgent(FakeToolAgent):
         self.resumed = list(resumed)
         self.answered: list[list[dict]] = []
 
-    def _decision(self, pick, no: int) -> ToolDecision:
+    def _decision(self, pick, no: int, messages: list[dict]) -> ToolDecision:
         if pick is None:
             return ToolDecision()
         if isinstance(pick, str):
             return ToolDecision(text=_chunks((pick,)))
         name, raw = pick
+        raw = judged_raw(name, raw, messages)
         use = {"type": "tool_use", "id": f"toolu_{no}", "name": name, "input": raw}
         return ToolDecision(call=tools.parse(name, raw, f"toolu_{no}"), content=(use,))
 
     async def decide(self, messages, max_tokens, today) -> ToolDecision:
         self.decides.append((messages, today))
-        return self._decision(self.first if len(self.decides) == 1 else None, len(self.decides))
+        pick = self.first if len(self.decides) == 1 else None
+        return self._decision(pick, len(self.decides), messages)
 
     async def answer(self, messages, decision, result, max_tokens, today, follow=None):
         # 결과 답변이 받은 메시지 : 이어 가기면 원래 질문 + 진행 기록
@@ -68,7 +70,7 @@ class ContinueAgent(FakeToolAgent):
         self.decides.append((messages, today))
         no = len(self.resumes)
         pick = self.resumed[no - 1] if no <= len(self.resumed) else None
-        return self._decision(pick, 100 + no)
+        return self._decision(pick, 100 + no, with_notes(messages, notes))
 
 
 @pytest.fixture
@@ -423,6 +425,27 @@ def test_이어_가기에서_범위_밖을_고르면_범위_안내로_끝내야_
         ("체중 기록 알려줘", False, False),
     ],
 )
-def test_카드_뒤_할_일이_남은_꼴만_이어_가기_대상이어야_한다(text, more, command):
-    assert rules.agent_more(text) is more
-    assert rules.agent_command(text) is command
+def test_카드_뒤_할_일이_남은_꼴만_가짜_LLM이_이어_가기로_판정해야_한다(text, more, command):
+    # 2026-11-30 자율성 ② : 이어 가기 판정은 LLM then_more. 테스트의 가짜 LLM 판정이 이 꼴을 따름
+    assert fake_then_more(text, 1) is more
+    assert fake_run_now(text) is command or not more
+
+
+@pytest.mark.parametrize(
+    ("run_now", "then_more", "execute", "pending"),
+    [
+        (True, True, True, True),
+        (True, False, True, False),
+        (False, True, False, False),
+        (False, False, False, False),
+    ],
+)
+def test_바로_실행과_pending은_LLM_판정_칸대로여야_한다(
+    client, java, run_now, then_more, execute, pending
+):
+    # 문장은 같고 LLM이 준 run_now·then_more만 다름 : 서버는 정규식으로 다시 정하지 않음
+    raw = {**WEIGHT_RAW, "run_now": run_now, "then_more": then_more}
+    _, done = first_turn(client, java, ContinueAgent((HEALTH, raw)))
+
+    assert done["execute"] is execute
+    assert (done["pending"] is not None) is pending

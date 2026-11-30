@@ -162,8 +162,9 @@ def test_도구별_동사_확인_말을_알아듣는다(text, verb):
     "text",
     ["대표 반려동물로 지정해 줘", "받은 초대 수락해 줘", "그 초대 거절해 줘", "혹 관찰 종료해 줘"],
 )
-def test_도구별_동사_명령도_바로_실행_명령이어야_한다(text):
-    assert rules.commands_now(text)
+def test_도구별_동사_명령도_서버가_막지_않아야_한다(text):
+    # 2026-11-30 자율성 ② : 명령인지는 LLM run_now, 서버는 제안·허락 물음만 막음
+    assert not rules.asks_whether(text)
 
 
 @pytest.mark.parametrize("verb", ["지정", "구매", "수락", "거절", "종료"])

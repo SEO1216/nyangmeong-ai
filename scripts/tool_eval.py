@@ -12,7 +12,9 @@
   가짜 Java 읽기로 루프를 끝까지 돌려 고른 도구 차례·끝(글·카드)·상한 걸림을 잰다
   ③ 쓰기 꼴 : 행의 results(멈춤마다 카드 결과 DONE·FAILED+errors·data)로 카드에서 멈춘 루프를
   service.agent_carry -> judge_tools(carry)로 이어 간다(agent-continue와 같은 길). pending은
-  rules.agent_pending(첫 멈춤 카드 수)으로 보고(④), 이어 갈 일이 없으면 끝은 "멈춤"
+  첫 멈춤 카드를 고른 LLM의 run_now·then_more로 보고(자율성 ②), 이어 갈 일이 없으면 끝은 "멈춤"
+- 실행 유형(2026-11-30 자율성 ②) : 행의 run·then_more와 쓰기 도구 인자 run_now·then_more를 맞춰
+  "바로 실행 판정 N/M"을 찍는다
 - --off (2026-11-27) : 의도를 고르는 정규식 지름길을 이 실행 동안만 끄고 잰다(앱 코드는 그대로).
   chain은 이어 고르기 정규식(rules.chains_more·chains_after_move)을 늘 False로.
   기본 세트·--agent 둘 다. hint(키워드 행 힌트)는 ②(2026-11-28)에서 앱에서 지움
@@ -72,6 +74,8 @@ TYPES = (
     "조합",
     "새도구",
     "카드",
+    # 바로 실행·이어 가기 판정(2026-11-30 자율성 ②) : 행의 run·then_more와 LLM run_now·then_more
+    "실행",
 )
 
 
@@ -107,6 +111,8 @@ class Result:
     code_calls: int = 0
     code_tools: list[str] = field(default_factory=list)
     text_then_code: int = 0
+    # 쓰기 도구를 고른 첫 호출의 LLM 판정(자율성 ②) : {run_now, then_more}, 쓰기 아니면 None
+    said: dict | None = None
 
 
 def off_names(value: str) -> tuple[str, ...]:
@@ -212,6 +218,14 @@ def _picked(agent: _DecisionRecorder) -> tuple[str, dict] | None:
     return call.name, call.args.model_dump(exclude_none=True)
 
 
+def _said(agent: _DecisionRecorder) -> dict | None:
+    # 첫 고르기가 쓰기 도구면 그 호출의 run_now·then_more
+    call = agent.decision.call if agent.decision is not None else None
+    if call is None or tools.card_entry(call.name) is None:
+        return None
+    return {"run_now": call.said.run_now, "then_more": call.said.then_more}
+
+
 async def run_tools(
     client,
     model: str,
@@ -275,6 +289,7 @@ async def run_tools(
     result.code_calls = record.code
     result.code_tools = agent.code_tools or []
     result.text_then_code = int(turnlog.TEXT_THEN_CODE in record.tags)
+    result.said = _said(agent)
     if result.tool == "answer" and result.code_tools:
         # 코드 안에서 읽고 글로 답함 : 처음 부른 읽기 도구를 고른 도구로 셈
         result.tool = result.code_tools[0]
@@ -356,11 +371,20 @@ def score(row: dict, result: Result) -> dict:
     is_write = result.tool in tools.REGISTER_TOOLS or tools.card_entry(result.tool) is not None
     write_wrong = is_write and not tool_ok
     declined = row["tool"] == tools.DECLINE and result.tool == tools.DECLINE
+    # 바로 실행 판정(자율성 ②) : 행에 run이 있을 때만. 쓰기 도구를 안 골랐으면 run_now 거짓으로 봄
+    said = result.said or {}
+    run_ok = "run" in row and bool(said.get("run_now")) == row["run"]
+    more_ok = "then_more" in row and bool(said.get("then_more")) == row["then_more"]
+    # 실행하면 안 되는 말에 run_now : 확인 없이 저장되는 잘못
+    run_wrong = row.get("run") is False and bool(said.get("run_now"))
     return {
         "tool_ok": tool_ok,
         "args_ok": args_ok,
         "write_wrong": write_wrong,
         "declined": declined,
+        "run_ok": run_ok,
+        "more_ok": more_ok,
+        "run_wrong": run_wrong,
     }
 
 
@@ -374,6 +398,11 @@ def summary(name: str, rows: list[dict], results: list[Result], scores: list[dic
         "write_wrong": sum(s["write_wrong"] for s in scores),
         "declined": sum(s["declined"] for s in scores),
         "decline_total": sum(row["tool"] == tools.DECLINE for row in rows),
+        "run_ok": sum(s["run_ok"] for s in scores),
+        "more_ok": sum(s["more_ok"] for s in scores),
+        "run_wrong": sum(s["run_wrong"] for s in scores),
+        "run_total": sum("run" in row for row in rows),
+        "more_total": sum("then_more" in row for row in rows),
         "input": sum(r.usage.input for r in measured) / n,
         "cache": sum(r.usage.cache for r in measured) / n,
         "output": sum(r.usage.output for r in measured) / n,
@@ -511,7 +540,7 @@ class AgentRun:
     ms: float = 0.0
     usage: Usage = field(default_factory=Usage)
     error: str | None = None
-    # ③ : 첫 멈춤에 done.pending을 줄지(rules.agent_pending), 이어 간 횟수
+    # ③ : 첫 멈춤에 done.pending을 줄지(LLM run_now·then_more, 자율성 ②), 이어 간 횟수
     pending: bool = False
     continued: int = 0
 
@@ -557,9 +586,10 @@ async def run_agent(client, model: str, row: dict, today: date) -> AgentRun:
         )
         await _drain(judged)
         end = agent_end(judged)
-        # 에이전트 ④ : 첫 멈춤 카드 수로 남은 일 판정(service._pending과 같은 규칙)
+        # 자율성 ② : 첫 멈춤 카드를 고른 LLM의 판정(service._pending과 같은 규칙, 바로 실행일 때만)
         first = agent_cards(judged)
-        pending = bool(first) and rules.agent_pending(row["q"], len(first))
+        said = judged.said if judged.intent.kind is IntentKind.ACTION else trace.said
+        pending = bool(first) and said.run_now and said.then_more
         notes: list[str] = []
         fixed = False
         for stop in row.get("results", []) if pending else []:
@@ -871,6 +901,7 @@ async def _measure(options) -> None:
                     "code_calls": result.code_calls,
                     "code_tools": result.code_tools,
                     "text_then_code": result.text_then_code,
+                    "said": result.said,
                     "off": list(options.off),
                     **mark,
                 }
@@ -881,6 +912,13 @@ async def _measure(options) -> None:
     print()
     print(off_line(options.off))
     print_tables(rows, sums)
+    for s in sums:
+        if s["run_total"]:
+            print(
+                f"[{s['name']}] 바로 실행 판정 {s['run_ok']}/{s['run_total']}"
+                f" · 이어 가기 판정 {s['more_ok']}/{s['more_total']}"
+                f" · 실행하면 안 되는 말에 run_now {s['run_wrong']}"
+            )
     print(f"\n문항별 결과: {out.relative_to(ROOT)}")
 
 

@@ -72,6 +72,10 @@ QUIET = frozenset(
     {
         "DEFAULT_TITLE",
         "DISCLAIMER",
+        # LLM 글 지시(2026-11-30 추가-2) : 회원에게 보이는 글이 아님
+        "CARD_GUIDE_NOTE",
+        "CARD_ASK_FREE_NOTE",
+        "CARD_ANALYSIS_NOTE",
         # 카드 요약 글 조각(값 목록 빈 칸·지출 조건 삭제의 공용 지출, 2026-11-27)
         "VALUE_LIST_EMPTY",
         "COMMON_EXPENSE",
@@ -112,9 +116,7 @@ QUIET = frozenset(
         "PDF_MARK",
         "PDF_TITLE",
         "CHARACTER_PHOTO_UNFIT_MESSAGE",
-        "RECEIPT_ASK",
         "EXPENSE_PREFIX",
-        "EXPENSE_ASK",
         "EXPENSE_NO_TOOL",
         "RECEIPT_NEEDS_FORM",
         "RECEIPT_NO_TOOL",
@@ -125,7 +127,7 @@ QUIET = frozenset(
         "CHECKUP_PREFIX",
         "CHECKUP_COUNT",
         "CHECKUP_EMPTY",
-        "CHECKUP_ASK",
+        "CHECKUP_PET_COUNT",
         "CHECKUP_MORE_ROWS",
         "CHECKUP_SKIPPED",
         "CHECKUP_EXCLUDED",

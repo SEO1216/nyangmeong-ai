@@ -91,9 +91,9 @@ def test_인식_결과로_지출_등록_카드를_준다(client, java):
     assert action["missing"] == []
     assert data["noCardReason"] is None
     text = data["messages"][0]["cnvrsCn"]
-    assert text.startswith(
-        "가계부 영수증 분석 — 사료왕, 11월 26일, 33,000원\n가계부에 이렇게 적을까요?"
-    )
+    # 2026-11-30 자율성 ② : 틀 문장 없이 요약 줄 다음 확인 말 안내
+    assert text.startswith("가계부 영수증 분석 — 사료왕, 11월 26일, 33,000원\n맞으면 ")
+    assert "할까요?" not in text and "적을까요?" not in text
     assert saved(java, room) == [(ROLE_AI, text)]
 
 

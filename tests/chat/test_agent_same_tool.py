@@ -6,6 +6,7 @@ import pytest
 
 from app.chat import rules
 from app.core.config import get_settings
+from tests.chat.fakes import fake_then_more
 from tests.chat.test_action import send
 from tests.chat.test_action_multi import HEALTH, WEIGHT_RAW, SequenceAgent, done_of
 from tests.chat.test_messages import MessageJava
@@ -115,8 +116,11 @@ def test_쓰기가_남았는데_카드가_하나면_pending을_줘야_한다(cli
         ("코코 오늘 산책 30분 기록해 줘", 1, False),
     ],
 )
-def test_묻는_말이_있거나_실행_안_한_쓰기가_남았을_때만_pending이어야_한다(text, executed, pending):
-    assert rules.agent_pending(text, executed) is pending
+def test_묻는_말이_있거나_실행_안_한_쓰기가_남았을_때만_가짜_LLM이_then_more여야_한다(
+    text, executed, pending
+):
+    # 2026-11-30 자율성 ② : pending은 LLM then_more. 테스트의 가짜 LLM 판정이 이 꼴을 따름
+    assert fake_then_more(text, executed) is pending
 
 
 @pytest.mark.parametrize(
