@@ -435,6 +435,12 @@ class ReadMore(str):
     """follow 결과 글 : 이 결과 뒤 한 번 더 도구를 고를 수 있음 (READ 뒤 수정 카드, 2단계 ②)"""
 
 
+class ToolFailed(str):
+    """[이어 갈 실패 글] 에이전트 자율성 ① (2026-11-30)
+    - tool_result에 is_error를 붙이고 ReadMore처럼 한 번 더 도구를 고를 수 있음
+    - READ 필수 칸 없음·쓰기 대상 번호 없음 : 이유를 본 LLM이 목록을 읽고 다시 고름"""
+
+
 # 결과 답변 중 LLM이 고른 도구 실행 : 결과 글, 실행하지 않은 도구면 None
 FollowRead = Callable[[tools.ToolCall], Awaitable[str | None]]
 # 한 턴 도구 호출 상한(첫 고르기·한 응답 여럿·결과 뒤 도구 합쳐) : 맴도는 루프 끊기
@@ -988,7 +994,7 @@ class AnthropicToolAgent:
             pairs = zip(calls, outs, strict=True)
             results = {call.use_id: out or rules.READ_NOT_RUN for call, out in pairs}
             current = with_result(current, content, calls[0], results[calls[0].use_id], results)
-            if not all(isinstance(out, ReadMore) for out in outs):
+            if not all(isinstance(out, (ReadMore, ToolFailed)) for out in outs):
                 break
         else:
             logger.info("결과 뒤 도구 바퀴 상한(%d): 지금까지 결과로 답", FOLLOW_ROUNDS)
@@ -1121,19 +1127,19 @@ def with_result(
     use_id = call.use_id if call is not None else ""
     given = {**(results or {}), use_id: result}
     ids = [block["id"] for block in content if _is_direct_block(block)] or [use_id]
-    results_ = [
-        {
-            "type": "tool_result",
-            "tool_use_id": block_id,
-            "content": given.get(block_id, rules.READ_NOT_RUN),
-        }
-        for block_id in ids
-    ]
+    results_ = [_tool_result(block_id, given.get(block_id, rules.READ_NOT_RUN)) for block_id in ids]
     return [
         *messages,
         {"role": "assistant", "content": list(content)},
         {"role": "user", "content": results_},
     ]
+
+
+def _tool_result(block_id: str, text: str) -> dict:
+    result = {"type": "tool_result", "tool_use_id": block_id, "content": text}
+    if isinstance(text, ToolFailed):
+        result["is_error"] = True
+    return result
 
 
 def get_tool_agent(

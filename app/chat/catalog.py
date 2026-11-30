@@ -707,17 +707,14 @@ def seen_rows(data: object, rows: Rows | None = None) -> Rows:
     return rows
 
 
-def read_request(
+def _read_java(
     entry: CatalogEntry,
     values: dict,
     pet_sn: int | None,
-    seen: dict[str, set[int]] | None = None,
-    pet_sns: str | None = None,
-) -> tuple[str, dict] | tuple[str, dict, dict] | None:
-    """READ 도구 인자 -> Java 경로·query (필수 칸이 비면 None)
-    - POST READ(저장 전 확인, 2026-11-27) : 본문 칸을 셋째 값(JSON 본문)으로. 고정 값(fixed)도 넣음
-    - 번호 칸은 같은 턴 앞 READ 결과(seen)에 나온 값만 : LLM이 지어낸 번호면 그 칸을 비움
-    - pet_sns : pet_list hook이 고른 번호들(쉼표). None이면 petSns를 보내지 않는다(모든 아이)"""
+    seen: dict[str, set[int]] | None,
+    pet_sns: str | None,
+) -> dict:
+    # READ 도구 인자 -> 다시 검사한 Java 칸 (read_request·read_missing 공용)
     java = to_java(entry, values) | entry.fixed
     if pet_sn is not None and PET_SN in entry.params:
         java[PET_SN] = pet_sn
@@ -741,6 +738,38 @@ def read_request(
         elif name == YEAR_MONTH and not _YEAR_MONTH.fullmatch(str(value)):
             # Java YearMonth.parse 형식(YYYY-MM)
             del java[name]
+    return java
+
+
+def read_missing(
+    entry: CatalogEntry,
+    values: dict,
+    pet_sn: int | None,
+    seen: dict[str, set[int]] | None = None,
+    pet_sns: str | None = None,
+) -> list[str]:
+    """READ 필수 칸 중 빈 칸의 LLM 인자 이름 (에이전트 자율성 ①, LLM 칸이 없으면 Java 이름)"""
+    java = _read_java(entry, values, pet_sn, seen, pet_sns)
+    names = {java_name: name for name, java_name in entry.to_java_name.items()}
+    return [
+        names.get(name, name)
+        for name, param in entry.params.items()
+        if param.required and java.get(name) is None
+    ]
+
+
+def read_request(
+    entry: CatalogEntry,
+    values: dict,
+    pet_sn: int | None,
+    seen: dict[str, set[int]] | None = None,
+    pet_sns: str | None = None,
+) -> tuple[str, dict] | tuple[str, dict, dict] | None:
+    """READ 도구 인자 -> Java 경로·query (필수 칸이 비면 None)
+    - POST READ(저장 전 확인, 2026-11-27) : 본문 칸을 셋째 값(JSON 본문)으로. 고정 값(fixed)도 넣음
+    - 번호 칸은 같은 턴 앞 READ 결과(seen)에 나온 값만 : LLM이 지어낸 번호면 그 칸을 비움
+    - pet_sns : pet_list hook이 고른 번호들(쉼표). None이면 petSns를 보내지 않는다(모든 아이)"""
+    java = _read_java(entry, values, pet_sn, seen, pet_sns)
     if any(param.required and java.get(name) is None for name, param in entry.params.items()):
         return None
     path = entry.call.path
