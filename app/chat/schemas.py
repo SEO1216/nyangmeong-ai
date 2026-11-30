@@ -354,6 +354,8 @@ class ReceiptResultRequest(_Camel):
     # FN-AIM-013-02·09 : 영수증 분석(/ai/receipts) 후 함께 보낸 텍스트·결과 요약 저장
     result: ReceiptResult
     cnvrs_cn: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE_LENGTH)
+    # 인식 실패(FAILED) 영수증 번호 (2026-11-30) : 저장 글 숨은 줄, 다음 턴 검진기록 카드
+    recpt_sn: int | None = Field(default=None, ge=1)
     # ReceiptOcrResponse와 같은 이름. RECOGNIZED일 때만 쓴다
     hsptl_nm: str | None = None
     ckup_ymd: date | None = None
