@@ -80,7 +80,6 @@ QUIET = frozenset(
         "ROUTE_EMPTY_MESSAGE",
         "ACTION_SHOWN",
         "ACTION_RUN_SHOWN",
-        "ACTION_ASK_TEMPLATE",
         "PET_LABEL",
         "ACTION_ASK_CONFIRM",
         "ACTION_EXECUTE_MESSAGE",

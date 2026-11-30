@@ -186,24 +186,27 @@ ROUTE_EMPTY_MESSAGE = "'{name}' 바로가기를 눌러 주세요."
 ACTION_SHOWN = (
     "확인 카드를 만듦(아직 저장 안 됨). 카드 내용: {summary}. "
     "회원이 대화로 '등록해 줘'라고 말해야 저장된다. 카드 내용을 그대로 보여 주고, "
-    "맞으면 '등록해 줘'라고 말해 달라고 한두 문장으로 안내한다."
+    "맞으면 '등록해 줘'라고 말해 달라고 한두 문장으로 안내한다. "
+    # 2026-11-30 추가-3 : 회원은 "카드"를 모름 (검증 1회차 실측 "삭제 확인 카드를 띄워 두었습니다")
+    "회원에게 '카드'·'확인 카드'라는 말을 쓰지 않고 '아래 내용'이라고 한다."
 )
 # 동사형 명령(2026-11-26) : READ 뒤 카드도 빈 칸이 없으면 확인 말 없이 이 턴에 실행 지시
 ACTION_RUN_SHOWN = (
     "확인 카드를 만듦. 카드 내용: {summary}. 회원이 바로 하라고 했으므로 이 턴에 실행된다. "
     "확인을 묻지 말고 카드 내용을 짧게 보여 준 뒤 '등록할게요.'로 끝낸다. "
-    "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다."
+    "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다. "
+    "회원에게 '카드'·'확인 카드'라는 말을 쓰지 않고 '아래 내용'이라고 한다."
 )
 # 확인 카드를 모달 대신 채팅으로 확인 (2026-11-13) : 카드 턴의 저장 글과 다음 턴의 확인·취소
-ACTION_ASK_TEMPLATE = "이렇게 할까요?\n{summary}"
 ACTION_ASK_MISSING = "아직 {names} 비어 있어요. 말로 알려 주세요."
 # FN-AIM-012-04 : 같은 이름 반려동물이라 못 정함(칩이 모두 같은 이름)
 ACTION_ASK_SAME_PET = "{name} {count}. 칩에서 고르거나 '{hint} {pet}'처럼 알려 주세요."
 ACTION_ASK_SAME_PET_CHIP = "{name} {count}. 칩에서 골라 주세요."
 ACTION_ASK_MISSING_REST = "아직 {names} 비어 있어요."
 # 빈 칸에 표시 이름(LLM 칸 설명)이 하나도 없을 때 : Java 칸 이름을 보이지 않는다 (2026-11-24)
-ACTION_ASK_MISSING_UNNAMED = "카드에 빈 칸이 있어요. 말로 알려 주세요."
-ACTION_ASK_MISSING_UNNAMED_NO = "{no}번 카드에 빈 칸이 있어요. 말로 알려 주세요."
+# 2026-11-30 추가-3 : 회원은 "카드"를 모름, 화면 위치 "아래 내용"으로
+ACTION_ASK_MISSING_UNNAMED = "아래 내용에 빈 칸이 있어요. 말로 알려 주세요."
+ACTION_ASK_MISSING_UNNAMED_NO = "아래 {no}번 내용에 빈 칸이 있어요. 말로 알려 주세요."
 # 빈 반려동물 칸의 이름(되물음 글)
 PET_LABEL = "반려동물"
 ACTION_ASK_CONFIRM = "맞으면 '등록해 줘'라고 말해 주세요. 바꿀 내용은 말로 알려 주시면 고칠게요."
@@ -212,8 +215,8 @@ ACTION_EXECUTE_MESSAGE = "등록할게요."
 # lesion-card(React가 분석한 사진을 붙임)와 대화로 만든 관찰 카드(회원이 올림)에 같이 맞는 글
 ACTION_EXECUTE_PHOTO_MESSAGE = "사진과 함께 등록할게요."
 # 카드 턴 : 사진 칸이 빈 카드의 안내 줄(카드 여럿이면 번호)
-ACTION_ASK_PHOTO = "사진은 카드에서 올려 주세요."
-ACTION_ASK_PHOTO_NO = "{no}번 사진은 카드에서 올려 주세요."
+ACTION_ASK_PHOTO = "사진은 아래에서 올려 주세요."
+ACTION_ASK_PHOTO_NO = "{no}번 사진은 아래에서 올려 주세요."
 # 카드 턴 : 회원이 말한 수가 Java 소수 자리보다 길어 반올림했을 때 (2026-11-25 SJM 피드백)
 ACTION_ROUNDED = "소수 {place} 자리까지라 {value}로 적을게요."
 DECIMAL_PLACES = {1: "첫째", 2: "둘째", 3: "셋째"}
@@ -256,7 +259,7 @@ ACTION_ADD_TARGET_MISSING = (
 )
 ADD_TARGET_MISSING_MESSAGE = "기록할 {target}을 찾지 못했어요. 이름을 넣어 다시 말해 주세요."
 # READ 답변이 오류 없이 0자로 끝남(실측 2026-11-09, READ 2번 뒤) : 오류 대신 안내 글
-READ_EMPTY_CARD_MESSAGE = "카드 내용이 맞으면 '등록해 줘'라고 말해 주세요."
+READ_EMPTY_CARD_MESSAGE = "아래 내용이 맞으면 '등록해 줘'라고 말해 주세요."
 READ_EMPTY_MESSAGE = "요청을 처리하지 못했어요. 이름이나 날짜를 넣어 다시 말해 주세요."
 # 확인 카드 문구의 동사 (2026-11-20) : 위 문구는 등록 기준. 카드가 모두 수정(PATCH)이면 "수정",
 # 등록·수정이 섞이면 "진행" (수정 카드에 "'등록해 줘'"를 안내해 LLM이 앞 안내를 잘못이라고 함)
@@ -276,7 +279,7 @@ ACTION_DELETE_CONFIRM = "지우려면 '삭제해 줘'라고 말해 주세요."
 # 대화 기록만으로는 실행 글("해제할게요.") 뒤 같은 카드가 다시 떠 있는지 LLM이 모름
 CARDS_NOTE = "\n\n(대화창에 아직 실행하지 않은 확인 카드가 떠 있음: {cards})"
 # 카드 턴에 도구 고르기 장애 : 실행하지 않고 카드를 다시 줌 (2026-11-28)
-ACTION_RETRY_MESSAGE = "잠시 답을 정하지 못했어요. 카드를 확인하고 다시 말해 주세요."
+ACTION_RETRY_MESSAGE = "잠시 답을 정하지 못했어요. 아래 내용을 확인하고 다시 말해 주세요."
 ACTION_DELETE_TARGET_MISSING = (
     "지울 대상을 이 턴 읽기 결과에서 찾지 못해 카드를 띄우지 않음. "
     "어떤 것을 지울지 이름이나 날짜를 넣어 다시 말해 달라고 한두 문장으로 안내한다."
@@ -1894,6 +1897,14 @@ async def _run_turn(
     try:
         text = turn.question.cnvrs_cn
         card = None
+        # 쓰기 카드 글(⑤)의 앞 대화 : 도구 고르기 흐름에서만 채워짐(ACTION은 그 흐름에서만 나옴)
+        context: list[dict] = []
+        turn_started = time.monotonic()
+
+        def _left(since: float) -> float:
+            # 쓰기 카드 글 제한 : 턴 전체 제한에서 남은 시간
+            return max(limits.total_sec - (time.monotonic() - since), 0.01)
+
         priors = turn.priors()
         carry = turn.agent
         if carry is not None and carry.stop:
@@ -2016,7 +2027,15 @@ async def _run_turn(
                 # 돌려받은 카드를 고치는 말("4.5로 바꿔 줘")은 지금처럼 확인 말을 기다림
                 logger.info("명령 바로 실행 지시: %s", ", ".join(card.tool for card in cards))
                 turnlog.tag(turnlog.RUN_NOW)
-                saved = await _save(repo, turn.room_sn, action_run_message(cards, text), True)
+                run_text = await card_message(
+                    agent,
+                    context,
+                    action_run_message(cards, text),
+                    cards,
+                    True,
+                    _left(turn_started),
+                )
+                saved = await _save(repo, turn.room_sn, run_text, True)
                 # 에이전트 ③ : 첫 고르기 1번 + 이어 고른 카드 수
                 calls = trace.used + 1 + len(judged.more)
                 pending = _pending(turn, agent_key, trace, cards, calls)
@@ -2026,7 +2045,10 @@ async def _run_turn(
                 emit(("done", done))
                 return
             # 카드 요약을 글로 저장 : 모달 대신 채팅으로 확인, 다음 턴 맥락에도 남음 (2026-11-13)
-            saved = await _save(repo, turn.room_sn, action_ask_message(cards, text), True)
+            ask_text = await card_message(
+                agent, context, action_ask_message(cards, text), cards, False, _left(turn_started)
+            )
+            saved = await _save(repo, turn.room_sn, ask_text, True)
             emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         else:
             # RECEIPT는 SCR-AIM-013에서 잇는다
@@ -2135,18 +2157,7 @@ async def _search_answer(
         await stream.aclose()
         _STEP_SINK.reset(sink)
     body = "".join(chunks)
-    text = body
-    if complete and notice():
-        # FN-AIM-002-03 : 건강 관련 응답만 고지를 본문 끝에 포함해 저장, 미완료 답변 제외
-        emit(("delta", {"text": DISCLAIMER}))
-        text += DISCLAIMER
-    message = await _save(repo, turn.room_sn, text, complete)
     action = cards[0] if cards else None
-    if follow_shortcuts:
-        shortcut = follow_shortcuts[0]
-    # FN-AIM-002-04 : 확인 카드가 같이 나가는 턴은 바로가기 없음
-    shortcut = None if action is not None else shortcut
-    actions = [action] if action is not None else None
     # 동사형 명령(2026-11-26) : READ 뒤 카드도 빈 칸이 없으면 이 턴에 실행 지시(완료 답변만)
     execute = (
         complete
@@ -2156,6 +2167,23 @@ async def _search_answer(
         and _agent_allows(turn, [action])
         and not _repeated(trace, [action])
     )
+    if complete and action is not None:
+        # 2026-11-30 추가-2 : 흘린 카드 글을 확인 카드 글과 같은 기준으로 대조, 모자라면 고정 요약
+        extra = _read_card_extra(body, action, turn.question.cnvrs_cn, execute)
+        if extra:
+            emit(("delta", {"text": extra}))
+            body += extra
+    text = body
+    if complete and notice():
+        # FN-AIM-002-03 : 건강 관련 응답만 고지를 본문 끝에 포함해 저장, 미완료 답변 제외
+        emit(("delta", {"text": DISCLAIMER}))
+        text += DISCLAIMER
+    message = await _save(repo, turn.room_sn, text, complete)
+    if follow_shortcuts:
+        shortcut = follow_shortcuts[0]
+    # FN-AIM-002-04 : 확인 카드가 같이 나가는 턴은 바로가기 없음
+    shortcut = None if action is not None else shortcut
+    actions = [action] if action is not None else None
     if execute and rules.asks_confirm(body):
         # frontend-dc ② : 바로 실행된 턴의 답이 확인 말을 안내함(글은 이미 흘림, 빈도만 남김)
         logger.info("바로 실행 턴 답에 확인 말 안내: %s", action.tool)
@@ -2177,6 +2205,19 @@ async def _search_answer(
     )
     emit(("done", done))
     return body if complete else None
+
+
+def _read_card_extra(body: str, card: ActionCard, said: str, run: bool) -> str:
+    """READ 뒤 고른 카드 턴의 덧붙일 글 (2026-11-30 추가-2)
+    - 흘린 글이 카드 값·확인 말을 담으면 빈 글, 아니면 고정 카드 글(바로 실행 글·확인 카드 글)
+    - 턴 기록 태그는 고정 글 기준(확인 카드 턴과 같음)"""
+    draft = action_run_message([card], said) if run else action_ask_message(card, said)
+    for tag in turnlog.text_tags(draft):
+        turnlog.tag(tag)
+    if _card_text_keeps(draft, body, [card], run):
+        return ""
+    logger.info("READ 뒤 카드 글: 값 대조 실패, 고정 글 덧붙임")
+    return "\n\n" + draft
 
 
 @dataclass
@@ -3641,7 +3682,8 @@ def action_ask_message(card: ActionCard | list[ActionCard], said: str = "") -> s
             ACTION_ASK_LINE.format(no=no, summary=action_summary(item))
             for no, item in enumerate(cards, start=1)
         )
-    lines = [ACTION_ASK_TEMPLATE.format(summary=summary)]
+    # 2026-11-30 추가-1 : "이렇게 할까요?" 첫 줄 없이 요약 줄부터
+    lines = [summary]
     lines += _rounded_lines(cards, said)
     lines += _photo_lines(cards)
     missing = _missing_lines(cards)
@@ -3841,6 +3883,94 @@ def runs_now(cards: Sequence[ActionCard], text: str) -> bool:
     if not cards or not rules.commands_now(text):
         return False
     return not _missing_lines(list(cards)) and _delete_confirmed(cards, text)
+
+
+# 쓰기 카드 글 대조(⑤) : 초안의 숫자 덩어리("3", "4.5", "15:00", "2026-11-30")와 따옴표 확인 말
+_CARD_NUMBERS = re.compile(r"\d+(?:[.,:\-/]\d+)*")
+_CARD_QUOTED = re.compile(r"'([^']+)'")
+# 확인 카드 글의 옛 틀 문장 "이렇게 할까요?"·"이렇게 등록할까요?" (2026-11-30 추가-1)
+_CARD_FRAME = re.compile(r"이렇게\w*할까요")
+# 바로 실행 글의 끝난 일 말(검증 1회차 실측 "체중 기록을 남겼어요"·"기록을 완료했어요")
+_CARD_DONE = re.compile(r"(기록|등록|저장|수정|삭제|변경|추가|완료)(했|됐|되었)|남겼|바꿨|지웠")
+
+
+async def card_message(
+    agent: ToolAgent,
+    context: list[dict],
+    draft: str,
+    cards: list[ActionCard],
+    run: bool,
+    limit_sec: float,
+) -> str:
+    """쓰기 카드 글 (2026-11-29 ⑤) : 고정 글(draft)을 초안으로 LLM이 다시 쓴 글
+    - 빈 글·장애·시간 초과·값 대조 실패면 고정 글. 턴 기록 태그는 고정 초안 기준
+    - run : 바로 실행 글(확인 말 없음), 아니면 확인 카드 글"""
+    for tag in turnlog.text_tags(draft):
+        turnlog.tag(tag)
+    write = getattr(agent, "card_text", None)
+    if write is None:
+        return draft
+    shown = [card.model_dump(mode="json", by_alias=True, exclude_none=True) for card in cards]
+    try:
+        async with asyncio.timeout(limit_sec):
+            text = await write(context, draft, shown, run)
+    except TimeoutError:
+        logger.info("카드 글: 시간 초과, 고정 글")
+        return draft
+    if not text:
+        logger.info("카드 글: LLM 글 없음, 고정 글")
+        return draft
+    if not _card_text_keeps(draft, text.strip(), cards, run):
+        logger.info("카드 글: 값 대조 실패, 고정 글")
+        return draft
+    return text.strip()
+
+
+def _card_text_keeps(draft: str, text: str, cards: list[ActionCard], run: bool) -> bool:
+    # 초안의 숫자·확인 말·빈 칸 이름이 다시 쓴 글에 모두 있어야 함 (글과 카드 값이 맞게)
+    # 띄어쓰기는 무시("검진유형"·"검진 유형")
+    # 바로 실행 글은 아직 실행 전 : "기록했어요"·"완료했어요"처럼 끝난 일로 쓴 글을 막음
+    flat = "".join(text.split())
+    if not all(_has_number(flat, number) for number in _CARD_NUMBERS.findall(draft)):
+        return False
+    # 2026-11-30 추가-3 : 초안에 없는 "카드"라는 말(회원은 모름)
+    if "카드" in flat and "카드" not in draft:
+        return False
+    if run:
+        return _CARD_DONE.search(flat) is None
+    if _CARD_FRAME.search(flat):
+        return False
+    if any("".join(quoted.split()) not in flat for quoted in _CARD_QUOTED.findall(draft)):
+        return False
+    names = (_core_name(name) for card in cards for name in _missing_names(card))
+    return all("".join(name.split()) in flat for name in names)
+
+
+def _has_number(flat: str, token: str) -> bool:
+    # 날짜·시각은 한국어로 써도 같은 값 (2026-11-30 추가-2 실측 : "11-25"를 "11월 25일"로 씀)
+    return any(form in flat for form in _number_forms(token))
+
+
+def _number_forms(token: str) -> list[str]:
+    # "11-25" -> "11월25일", "09:13" -> "9시13분"·"오전9시13분", "15:00" -> "3시"·"오후3시"
+    day = re.fullmatch(r"(\d{1,2})-(\d{1,2})", token)
+    if day:
+        return [token, f"{int(day[1])}월{int(day[2])}일"]
+    clock = re.fullmatch(r"(\d{1,2}):(\d{2})", token)
+    if not clock:
+        return [token]
+    hour, minute = int(clock[1]), int(clock[2])
+    hours = [f"{hour}시"]
+    hours += [f"{hour - 12}시", f"오후{hour - 12}시"] if hour > 12 else [f"오전{hour}시"]
+    tails = [f"{minute}분"] if minute else [""]
+    if minute == 30:
+        tails.append("반")
+    return [token, *(head + tail for head in hours for tail in tails)]
+
+
+def _core_name(name: str) -> str:
+    # 조건부 칸 이름의 조건 앞부분은 빼고 대조("병원일 때 검진유형" -> "검진유형", 2회차 검증 실측)
+    return name.rsplit("때 ", 1)[-1]
 
 
 def action_run_message(cards: list[ActionCard], said: str = "") -> str:
@@ -4372,7 +4502,7 @@ LESION_MESSAGES = {
     LesionResult.ERROR: "일시적인 오류로 분석하지 못했어요",
     LesionResult.CANCELED: "취소했어요",
 }
-LESION_ASK = "{pet}지속 관찰 항목으로 남길까요? 카드에 분석한 사진을 붙여 저장해요."
+LESION_ASK = "{pet}지속 관찰 항목으로 남길까요? 분석한 사진을 붙여 저장해요."
 LESION_EYE_REGION = "부위는 얼굴로 골라 두었어요. 왼쪽 눈인지 오른쪽 눈인지 말해 주시면 적을게요."
 LESION_NO_TOOL = "건강기록의 지속 관찰에서 직접 남길 수 있어요."
 # 이미 관찰 중인 항목 (2026-11-26) : 자동으로 바꾸지 않고 회원이 이름으로 고른다
