@@ -75,6 +75,10 @@ QUIET = frozenset(
         # LLM 글 지시(2026-11-30 추가-2) : 회원에게 보이는 글이 아님
         "CARD_GUIDE_NOTE",
         "CARD_ASK_FREE_NOTE",
+        "CARD_ASK_MISSING_NOTE",
+        "CARD_RETRY_NOTE",
+        "CARD_ASK_NOTE",
+        "CARD_RUN_NOTE",
         "CARD_ANALYSIS_NOTE",
         # 카드 요약 글 조각(값 목록 빈 칸·지출 조건 삭제의 공용 지출, 2026-11-27)
         "VALUE_LIST_EMPTY",

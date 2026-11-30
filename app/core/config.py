@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     # 2026-10-28 결정 : 일단 Haiku (변경은 LLM_MODEL만)
     llm_model: str = "claude-haiku-5-5"
     llm_timeout_sec: float = 10.0
+    # 카드 글 LLM 다시 쓰기 시간 한도(초, 2026-11-30) : 넘으면 카드 요약 줄만·안내 글은 일시 오류
+    card_text_timeout_sec: float = 8.0
     # FN-AIM-002-07 : 답변 첫 글자 제한·전체 제한(초)
     answer_first_token_sec: float = 10.0
     answer_total_sec: float = 60.0

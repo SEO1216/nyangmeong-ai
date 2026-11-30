@@ -1,6 +1,6 @@
 """쓰기 카드 글 LLM으로 (SCR-AIM-004 ⑤, 2026-11-29)
 - 확인 카드 글·바로 실행 글 : 고정 글을 초안으로 LLM이 다시 쓴 글을 저장
-- 빈 글·장애(None)·시간 초과·값 대조 실패면 고정 글
+- 빈 글·장애(None)·값 대조 실패면 한 번 더 쓰게, 그래도·시간 초과면 카드 요약 줄만(2026-11-30)
 - 반복 쓰기 확인 글은 LLM을 부르지 않음. 턴 기록 태그는 고정 초안 기준"""
 
 import asyncio
@@ -83,22 +83,24 @@ def test_확인_카드_턴은_LLM이_다시_쓴_글을_저장해야_한다(clien
     assert saved == LEAD + draft
 
 
-def test_LLM_글이_없으면_고정_글을_저장해야_한다(client, java):
-    agent = FakeToolAgent(HEALTH, WEIGHT_RAW)
+def test_LLM_글이_없으면_한_번_더_쓰고_그래도_없으면_카드_요약_줄만_저장해야_한다(client, java):
+    # 2026-11-30 사람 "고정 문구는 없애자" : 고정 글 대신 다시 쓰기 1회, 그래도 없으면 요약 줄만
+    agent = FakeToolAgent(HEALTH, WEIGHT_RAW, card_echo=False)
 
-    _, saved = _turn(client, java, agent, ASK_SAID)
+    done, saved = _turn(client, java, agent, ASK_SAID)
 
-    [(draft, _, _)] = agent.card_texts
-    assert saved == draft
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft.splitlines()[0]
+    assert done["action"]["tool"] == HEALTH
 
 
-def test_LLM_글이_빈_글이면_고정_글을_저장해야_한다(client, java):
+def test_LLM_글이_빈_글이면_한_번_더_쓰고_그래도_비면_카드_요약_줄만_저장해야_한다(client, java):
     agent = FakeToolAgent(HEALTH, WEIGHT_RAW, card_reply="")
 
     _, saved = _turn(client, java, agent, ASK_SAID)
 
-    [(draft, _, _)] = agent.card_texts
-    assert saved == draft
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft.splitlines()[0]
 
 
 def test_실행_결과_글은_LLM을_부르지_않아야_한다(client, java):
@@ -114,14 +116,15 @@ def test_실행_결과_글은_LLM을_부르지_않아야_한다(client, java):
     assert len(agent.card_texts) == 1
 
 
-def test_초안의_숫자가_빠진_LLM_글이면_고정_글을_저장해야_한다(client, java):
+def test_초안의_숫자가_빠진_LLM_글이_두_번이면_카드_요약_줄만_저장해야_한다(client, java):
     agent = RewriteAgent(lambda draft: "초코 체중을 기록할게요.")
 
     _, saved = _turn(client, java, agent, RUN_SAID)
 
-    [(draft, _, _)] = agent.card_texts
+    [(draft, _, _), _] = agent.card_texts
     assert "4.2" in draft
-    assert saved == draft
+    assert saved == draft.splitlines()[0]
+    assert "할게요" not in saved
 
 
 def test_확인_말이_빠진_확인_카드_글도_삭제가_아니면_LLM_글을_저장해야_한다(client, java):
@@ -136,14 +139,17 @@ def test_확인_말이_빠진_확인_카드_글도_삭제가_아니면_LLM_글�
     assert "'등록해 줘'" not in saved
 
 
-def test_이렇게_할까요_틀_문장으로_쓴_확인_카드_글이면_고정_글을_저장해야_한다(client, java):
-    # 2026-11-30 추가-1 : 고정 틀 첫 줄을 없앴으므로 LLM 글도 틀 문장이면 고정 글
+def test_이렇게_할까요_틀_문장으로_쓴_확인_카드_글이_두_번이면_카드_요약_줄만_저장해야_한다(
+    client, java
+):
+    # 2026-11-30 추가-1 : 고정 틀 첫 줄을 없앴으므로 LLM 글도 틀 문장이면 다시 쓰게
+    # 그래도 틀 문장이면 요약 줄만
     agent = RewriteAgent(lambda draft: "까미 일정을 이렇게 등록할까요?\n" + draft)
 
     _, saved = _turn(client, java, agent, ASK_SAID)
 
-    [(draft, _, _)] = agent.card_texts
-    assert saved == draft
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft.splitlines()[0]
     assert "할까요" not in saved
 
 
@@ -170,13 +176,14 @@ def _card(client, java) -> ActionCard:
     return ActionCard.model_validate(done["action"])
 
 
-def test_시간_안에_글이_안_오면_고정_글이어야_한다(client, java):
+def test_시간_안에_글이_안_오면_다시_쓰지_않고_카드_요약_줄이어야_한다(client, java):
     card = _card(client, java)
     agent = FakeToolAgent(card_reply="다시 쓴 글", card_delay=0.5)
 
     text = asyncio.run(service.card_message(agent, [], "초안 3", [card], True, 0.01))
 
-    assert text == "초안 3"
+    assert text == service.action_summary(card)
+    assert len(agent.card_texts) == 1
 
 
 def test_카드_글_함수가_없는_agent면_고정_글이어야_한다(client, java):
@@ -260,12 +267,12 @@ def test_READ_뒤_카드_글이_값을_담으면_덧붙이지_않아야_한다(c
     assert saved == reply
 
 
-def test_카드라는_말이_든_확인_카드_글이면_고정_글을_저장해야_한다(client, java):
-    # 2026-11-30 추가-3 : 회원은 "카드"를 모름, 초안에 없는 "카드"가 들면 고정 글
+def test_카드라는_말이_든_확인_카드_글이_두_번이면_카드_요약_줄만_저장해야_한다(client, java):
+    # 2026-11-30 추가-3 : 회원은 "카드"를 모름, 초안에 없는 "카드"가 들면 다시 쓰게
     agent = RewriteAgent(lambda draft: draft + "\n알려 주시면 확인 카드로 보여 드릴게요.")
 
     _, saved = _turn(client, java, agent, ASK_SAID)
 
-    [(draft, _, _)] = agent.card_texts
-    assert saved == draft
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft.splitlines()[0]
     assert "카드" not in saved
