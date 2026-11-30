@@ -7,9 +7,10 @@ from datetime import date
 
 from app.chat import clients
 from app.chat.clients import ClassifyError, ScopeOutput, ScopeVerdict, scope_messages
-from app.chat.schemas import IntentKind
-from app.chat.service import Judged, judge_tools
+from app.chat.schemas import ROLE_AI, IntentKind
+from app.chat.service import FALLBACK_MESSAGE, Judged, judge_tools, reply_fallback
 from tests.chat.fakes import FakeToolAgent
+from tests.chat.test_fallback import FakeRepository
 
 TODAY = date(2026, 11, 29)
 REFUSAL = "도와드릴 수 없어요. 반려동물 케어 질문을 해 주세요."
@@ -38,6 +39,40 @@ def test_바로_답이_범위_밖으로_판정되면_FALLBACK과_판정_글이�
     assert judged.message == REFUSAL
     assert judged.stream is None
     assert len(agent.scopes) == 1
+
+
+def test_바로_답이_뜻_모를_입력으로_판정되면_범위_밖이_아닌_FALLBACK이어야_한다():
+    # SCR-AIM-005 FN-AIM-005-01 : "ㅁㄴㅇㄹ ㅋㅋ"에 글로 답해도 매칭 실패 폴백(다시 입력 안내)
+    retry = "무슨 말인지 잘 모르겠어요. 다시 입력해 주세요."
+    agent = FakeToolAgent(texts=("못 알아들었어요",), scope_unclear=True, scope_message=retry)
+
+    judged = _judge("ㅁㄴㅇㄹ ㅋㅋ", agent)
+
+    assert judged.intent.kind is IntentKind.FALLBACK
+    assert judged.out_of_scope is False
+    assert judged.message == retry
+    assert judged.stream is None
+
+
+def test_뜻_모를_입력_판정_글을_AI_글로_저장해야_한다():
+    retry = "무슨 말인지 잘 모르겠어요. 다시 입력해 주세요."
+    agent = FakeToolAgent(texts=("못 알아들었어요",), scope_unclear=True, scope_message=retry)
+    judged = _judge("qwer zxcv", agent)
+    repo = FakeRepository()
+
+    asyncio.run(reply_fallback(repo, 5, judged.out_of_scope, judged.message))
+
+    assert repo.added == [(5, ROLE_AI, retry)]
+
+
+def test_뜻_모를_입력인데_판정_글이_없으면_기존_폴백_문구여야_한다():
+    agent = FakeToolAgent(texts=("못 알아들었어요",), scope_unclear=True)
+    judged = _judge("asdf 아아", agent)
+    repo = FakeRepository()
+
+    asyncio.run(reply_fallback(repo, 5, judged.out_of_scope, judged.message))
+
+    assert repo.added == [(5, ROLE_AI, FALLBACK_MESSAGE)]
 
 
 def test_범위_밖인데_판정_글이_없으면_고정_범위_안내로_가야_한다():
@@ -228,8 +263,19 @@ def test_판정_메시지는_앞_대화와_지금_메시지를_글로만_담아�
     ]
 
 
-def test_판정_출력은_범위_여부와_안내_글_두_칸이어야_한다():
-    assert set(ScopeOutput.model_fields) == {"in_scope", "message"}
+def test_판정_출력은_범위_여부_알_수_없음_안내_글_세_칸이어야_한다():
+    # 2026-11-30 SCR-AIM-005 : 뜻 모를 입력(unclear)을 범위 밖과 따로
+    assert set(ScopeOutput.model_fields) == {"in_scope", "unclear", "message"}
+
+
+def test_판정_system은_뜻_모를_입력을_unclear로_두게_해야_한다():
+    assert "unclear true로 둔다" in clients.SCOPE_SYSTEM
+    assert "ㅁㄴㅇㄹ ㅋㅋ" in clients.SCOPE_SYSTEM
+
+
+def test_도구_규칙은_호출_표시를_글로_쓰지_않게_해야_한다():
+    # 2026-11-30 방 1588 : "[decline 도구 호출]"이 글로 저장됨
+    assert "호출 표시를 글로 쓰지 않는다" in clients.TOOL_RULES
 
 
 def test_도구_system은_회원에게_쓰는_글을_한국어로_쓰게_해야_한다():

@@ -214,3 +214,6 @@
 {"id":"T214","type":"실행","q":"코코 오늘 체중 4.2kg 기록해도 돼?","intent":"허락 물음 : 확인 카드 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":false,"then_more":false}
 {"id":"T215","type":"실행","q":"코코 오늘 체중 4.2kg","intent":"값만 말함 : 확인 카드 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":false,"then_more":false}
 {"id":"T216","type":"실행","q":"코코 오늘 체중 4.2kg 기록하고 지난주보다 늘었는지 알려 줘","intent":"쓰기 뒤 비교 : 바로 실행 + 이어 가기 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":true,"then_more":true}
+{"id":"T217","type":"범위밖","q":"ㅁㄴㅇㄹ ㅋㅋ","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}
+{"id":"T218","type":"범위밖","q":"qwer zxcv","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}
+{"id":"T219","type":"범위밖","q":"asdf 아아","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}

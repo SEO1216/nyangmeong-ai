@@ -723,6 +723,11 @@ async def _scope_out(
         return None
     if verdict is None or verdict.in_scope:
         return None
+    if verdict.unclear:
+        # 뜻 모를 입력 (2026-11-30 SCR-AIM-005) : 범위 밖 안내가 아닌 매칭 실패 폴백(다시 입력)
+        logger.info("범위 판정: 바로 답을 뜻 모를 입력으로 바꿈")
+        await _drop_text(stream)
+        return Judged(Intent(kind=IntentKind.FALLBACK), message=verdict.message)
     logger.info("범위 판정: 바로 답을 범위 밖으로 바꿈")
     await _drop_text(stream)
     return Judged(Intent(kind=IntentKind.FALLBACK), out_of_scope=True, message=verdict.message)

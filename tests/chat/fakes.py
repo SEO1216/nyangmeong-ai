@@ -186,6 +186,7 @@ class FakeToolAgent:
         scope_message: str | None = None,
         scope_fail: bool = False,
         scope_delay: float = 0,
+        scope_unclear: bool = False,
         card_reply: str | None = None,
         card_delay: float = 0,
     ) -> None:
@@ -206,6 +207,8 @@ class FakeToolAgent:
         self.scope_message = scope_message
         self.scope_fail = scope_fail
         self.scope_delay = scope_delay
+        # 뜻 모를 입력(SCR-AIM-005) : scope_unclear면 unclear 판정
+        self.scope_unclear = scope_unclear
         self.scopes: list[list[dict]] = []
         # 쓰기 카드 글(⑤) : 기본 None(고정 글). 받은 (초안, 카드, 바로 실행) 기록
         self.card_reply = card_reply
@@ -252,6 +255,8 @@ class FakeToolAgent:
             await asyncio.sleep(self.scope_delay)
         if self.scope_fail:
             return None
+        if self.scope_unclear:
+            return ScopeVerdict(False, self.scope_message, unclear=True)
         if self.scope_out:
             return ScopeVerdict(False, self.scope_message)
         return ScopeVerdict(True)
