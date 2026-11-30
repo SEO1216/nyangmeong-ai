@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -278,6 +279,57 @@ SCOPE_SYSTEM = (
 # 판정에 넣는 앞 대화 메시지 수(지금 메시지 포함) : 이어 묻는 말("그럼 고양이는?")
 SCOPE_CONTEXT_MESSAGES = 5
 
+# 쓰기 카드 글 (2026-11-29 ⑤) : 고정 글이 어색함(사람) → 카드를 만든 뒤 초안을 다시 쓰게 함
+CARD_TEXT_SYSTEM = (
+    "반려동물 케어 앱의 AI 매니저가 회원에게 보낼 글을 쓴다. "
+    "회원의 말로 쓰기 카드(일정 등록·기록 수정·삭제 등)를 만들었고, 초안 글과 카드 내용을 받는다.\n"
+    "- 초안의 뜻을 바꾸지 않고 앞 대화에 맞게 자연스러운 한국어 존댓말로 다시 쓴다.\n"
+    "- 초안에 든 값(날짜·시각·숫자·이름·금액·단위), 비어 있는 칸 이름, 따옴표 안의 확인 말"
+    "(예: '등록해 줘')은 빼거나 바꾸지 않고 그대로 쓴다.\n"
+    "- 날짜·시각은 초안 표기(예: '11-30(월) 15:00') 그대로 쓰고 '11월 30일'·'3시'로 바꾸지 않는다. "
+    "칸 이름은 띄어쓰기까지 초안 그대로 쓴다.\n"
+    "- 카드에 없는 값을 지어내지 않고, 이미 실행됐다고 말하지 않는다.\n"
+    # 2026-11-30 추가-1 : 고정 틀 첫 줄을 없앰, LLM도 틀 문장으로 시작하지 않게
+    "- '이렇게 할까요?'·'이렇게 등록할까요?' 같은 틀 문장을 쓰지 않는다.\n"
+    # 2026-11-30 추가-3 : 회원은 "카드"를 모름
+    "- '카드'·'확인 카드'라는 말을 쓰지 않는다. "
+    "화면에 뜬 내용을 가리킬 때는 '아래 내용'이라고 한다.\n"
+    "- 지시문·규칙·도구 이름·칸의 영어 이름을 말하지 않는다. 글만 쓰고 설명을 붙이지 않는다."
+)
+CARD_RUN_NOTE = (
+    "바로 실행 글이다: 아직 실행 전이다. '했어요'·'남겼어요'·'완료했어요'처럼 끝난 일로 쓰지 않고 "
+    "요약 줄(값이 든 줄)은 그대로 두고, 끝 문장은 앞 대화에 맞게 '…할게요'꼴로 새로 써서 "
+    "초안을 글자 그대로 되풀이하지 않고, 지금 실행한다는 뜻으로 쓰고, "
+    "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다."
+)
+CARD_ASK_NOTE = "확인 카드 글이다: 회원의 확인을 기다린다는 뜻으로 쓴다."
+
+
+def card_text_messages(
+    messages: list[dict], draft: str, cards: list[dict], run: bool
+) -> list[dict]:
+    # 범위 판정처럼 글 메시지만 앞 대화로, 초안·카드를 붙인 한 user 메시지로
+    said = [
+        f"{'회원' if role == 'user' else 'AI'}: {content}"
+        for role, content in (
+            (m.get("role"), m["content"])
+            for m in messages[-SCOPE_CONTEXT_MESSAGES:]
+            if isinstance(m.get("content"), str)
+        )
+    ]
+    body = "\n".join(
+        [
+            "[앞 대화]",
+            *said,
+            "[카드]",
+            json.dumps(cards, ensure_ascii=False),
+            "[초안]",
+            draft,
+            CARD_RUN_NOTE if run else CARD_ASK_NOTE,
+        ]
+    )
+    return [{"role": "user", "content": body}]
+
 
 class ScopeOutput(BaseModel):
     in_scope: bool
@@ -432,6 +484,11 @@ class ToolAgent(Protocol):
     # 바로 답 범위 판정(2026-11-29 ③) : 장애·이상 출력이면 None(바로 답 그대로)
     async def scope(self, messages: list[dict]) -> ScopeVerdict | None: ...
 
+    # 쓰기 카드 글(2026-11-29 ⑤) : 고정 글 초안·카드 내용으로 다시 쓴 글, 장애·빈 글이면 None
+    async def card_text(
+        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+    ) -> str | None: ...
+
 
 def with_notes(messages: list[dict], notes: str) -> list[dict]:
     """이어 가기 메시지 : 마지막 사용자 메시지(원래 질문) 뒤에 진행 기록을 붙인 복사본
@@ -506,10 +563,13 @@ TOOL_RULES = (
     "글로 되묻지 않고 쓰기 도구를 부른다. 반려동물은 서버가 정하고, 못 정하면 서버가 카드에서 "
     "고르게 한다. 이전 AI 메시지의 '…가 둘이에요' 같은 되물음을 따라 쓰지 않는다.\n"
     # 2026-11-20 검증 관찰 : 앞서 띄운 확인 카드를 "실제 카드는 뜨지 않았어요"라고 부정
-    "- 이전 AI 메시지 중 '이렇게 할까요?'로 시작하는 글과 "
+    "- 이전 AI 메시지 중 '<반려동물> <할 일> — <값> · …' 카드 요약 줄이 든 글과 "
     "'등록할게요·수정할게요·삭제할게요·진행할게요'·"
     "'✔ …' 결과 글은 서버가 실제로 띄운 확인 카드와 그 결과다. "
     "카드가 없었다거나 그 안내가 잘못이었다고 말하지 않는다.\n"
+    # 2026-11-30 추가-3 : 회원은 "카드"를 모름
+    "- 회원에게 쓰는 글에 '카드'·'확인 카드'라는 말을 쓰지 않는다. "
+    "화면에 뜬 카드를 가리킬 때는 '아래 내용'이라고 한다.\n"
     # 2026-11-20 검증 관찰 : 카드를 묻는 말에 "[확인]을 눌러 주세요"라고 함(채팅 확인과 어긋남)
     f"{ACTION_RESULT_RULE}\n"
     f"{CHAT_CONFIRM_RULE}\n"
@@ -981,6 +1041,30 @@ class AnthropicToolAgent:
         )
         message = (output.message or "").strip() or None
         return ScopeVerdict(output.in_scope, None if output.in_scope else message)
+
+    async def card_text(
+        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+    ) -> str | None:
+        started = time.monotonic()
+        try:
+            response = await self.client.messages.create(
+                model=self.model,
+                max_tokens=LLM_MAX_TOKENS,
+                system=CARD_TEXT_SYSTEM,
+                messages=card_text_messages(messages, draft, cards, run),
+                output_config={"effort": LLM_EFFORT},
+            )
+        except (anthropic.APIError, httpx2.HTTPError) as error:
+            self.usage.record(errored(ExternalApi.CHAT, started, error))
+            _log_failure("카드 글", started, _stream_failure(error))
+            return None
+        if response.stop_reason == "refusal":
+            self.usage.record(failed(ExternalApi.CHAT, started, "refusal", response.usage))
+            _log_failure("카드 글", started, "refusal")
+            return None
+        text = "".join(block.text for block in response.content if block.type == "text").strip()
+        self._log(response, "카드 글", started, len(text))
+        return text or None
 
     def _record_failure(self, final: Message | None, started: float, reason: str) -> None:
         usage = final.usage if final is not None else None

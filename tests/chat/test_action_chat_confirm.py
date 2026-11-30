@@ -78,7 +78,7 @@ def test_카드_턴은_요약과_확인_말_안내를_저장한다(client, java)
     done = done_of(send(client, room, "초코 오늘 8시 반 체중 4.2kg 기록할까?"))
 
     text = done["message"]["cnvrsCn"]
-    assert text.startswith("이렇게 할까요?\n초코 건강 일지 기록 — 체중 · 09-29(화) 08:30 · 4.2")
+    assert text.startswith("초코 건강 일지 기록 — 체중 · 09-29(화) 08:30 · 4.2")
     assert "'등록해 줘'" in text
     assert done["action"]["tool"] == HEALTH
     assert done["execute"] is False

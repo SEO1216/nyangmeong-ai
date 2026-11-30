@@ -125,10 +125,9 @@ def test_이어_주는_말이_있으면_남은_쓰기_도구를_이어_골라_�
     assert done["execute"] is False
     text = done["message"]["cnvrsCn"]
     lines = text.split("\n")
-    assert lines[0] == "이렇게 할까요?"
-    assert lines[1].startswith("1. 초코 건강 일지 기록 — 체중")
-    assert lines[2].startswith("2. 초코 일정 등록 — 병원")
-    assert "'등록해 줘'" in lines[3]
+    assert lines[0].startswith("1. 초코 건강 일지 기록 — 체중")
+    assert lines[1].startswith("2. 초코 일정 등록 — 병원")
+    assert "'등록해 줘'" in lines[2]
     assert java.ai_messages(room)[-1]["cnvrsCn"] == text
     # 두 번째 고르기 : 첫 카드 도구에 이어 고르기 결과를 돌려줌, 세 번째에서 도구 없음으로 끝
     assert len(agent.decides) == 3
@@ -145,7 +144,7 @@ def test_이어_주는_말이_없으면_LLM_한_번에_카드_하나다(client, 
 
     assert len(agent.decides) == 1
     assert [card["tool"] for card in done["actions"]] == [HEALTH]
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?\n초코 건강 일지 기록 — 체중")
+    assert done["message"]["cnvrsCn"].startswith("초코 건강 일지 기록 — 체중")
 
 
 def test_같은_쓰기_도구를_두_번_고르면_카드는_하나다(client, java):
@@ -248,7 +247,7 @@ def test_한_카드만_고치면_나머지_카드는_그대로_돌려준다(clie
     assert after[0] == before[0]
     assert after[1]["input"] != before[1]["input"]
     assert "16:00" in str(after[1]["input"])
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?\n1. ")
+    assert done["message"]["cnvrsCn"].startswith("1. ")
 
 
 def test_목록에_없는_쓰기_도구를_고르면_새_목록이다(client, java):

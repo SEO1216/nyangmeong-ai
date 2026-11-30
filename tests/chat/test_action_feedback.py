@@ -51,14 +51,14 @@ def card_text(client, java, said: str, **raw) -> str:
 def test_일지_카드_요약에_항목별_단위가_붙는다(client, java, code, value, expected):
     text = card_text(client, java, "기록할까?", daily_rcd_idct_cd=code, rcd_nvl=value)
 
-    assert text.splitlines()[1].endswith(expected)
+    assert text.splitlines()[0].endswith(expected)
 
 
 def test_말한_수를_반올림했으면_카드_턴_글에_알린다(client, java):
     text = card_text(client, java, "탄이 체중 4.567kg로 바꿀까?", rcd_nvl=4.567)
 
     lines = text.splitlines()
-    assert lines[1].endswith("· 4.57kg")
+    assert lines[0].endswith("· 4.57kg")
     assert "소수 둘째 자리까지라 4.57kg로 적을게요." in lines
 
 
@@ -70,7 +70,7 @@ def test_반려동물_정보_수정_몸무게에도_kg와_반올림_알림이_�
     text = done_of(send(client, room, "초코 체중 4.567kg로 바꿀까?"))["message"]["cnvrsCn"]
 
     lines = text.splitlines()
-    assert lines[1].endswith("— 4.57kg")
+    assert lines[0].endswith("— 4.57kg")
     assert "소수 둘째 자리까지라 4.57kg로 적을게요." in lines
 
 

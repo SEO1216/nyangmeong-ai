@@ -74,6 +74,8 @@ class FakeToolAgent:
         scope_message: str | None = None,
         scope_fail: bool = False,
         scope_delay: float = 0,
+        card_reply: str | None = None,
+        card_delay: float = 0,
     ) -> None:
         self.tool = tool
         self.raw = raw or {}
@@ -93,6 +95,10 @@ class FakeToolAgent:
         self.scope_fail = scope_fail
         self.scope_delay = scope_delay
         self.scopes: list[list[dict]] = []
+        # 쓰기 카드 글(⑤) : 기본 None(고정 글). 받은 (초안, 카드, 바로 실행) 기록
+        self.card_reply = card_reply
+        self.card_delay = card_delay
+        self.card_texts: list[tuple[str, list[dict], bool]] = []
 
     async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
         self.decides.append((messages, today))
@@ -134,6 +140,14 @@ class FakeToolAgent:
         if self.scope_out:
             return ScopeVerdict(False, self.scope_message)
         return ScopeVerdict(True)
+
+    async def card_text(
+        self, messages: list[dict], draft: str, cards: list[dict], run: bool
+    ) -> str | None:
+        self.card_texts.append((draft, cards, run))
+        if self.card_delay:
+            await asyncio.sleep(self.card_delay)
+        return self.card_reply
 
     async def resume(
         self, messages: list[dict], notes: str, max_tokens: int, today: date
