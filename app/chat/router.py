@@ -243,9 +243,11 @@ async def save_receipt_card(
     repo: Repo,
     contexts: Annotated[RegisterContextRepository, Depends(get_register_context_repository)],
     checker: Annotated[ReceiptSaveChecker, Depends(get_receipt_save_checker)],
+    agent: Annotated[ToolAgent, Depends(get_tool_agent)],
     room_sn: Annotated[int, Path(alias="aiCnvrsRoomSn")],
 ) -> JSONResponse:
-    result = await service.save_receipt_card(repo, contexts, checker, room_sn, body)
+    # 추가-1(2026-11-30) : 카드가 있으면 머리 줄 뒤 글은 LLM이 다시 씀(실패면 고정 글)
+    result = await service.save_receipt_card(repo, contexts, checker, room_sn, body, agent)
     return response.success(result.model_dump(by_alias=True, mode="json"), http_code=201)
 
 
@@ -255,9 +257,10 @@ async def save_expense_card(
     body: ExpenseCardRequest,
     repo: Repo,
     contexts: Annotated[RegisterContextRepository, Depends(get_register_context_repository)],
+    agent: Annotated[ToolAgent, Depends(get_tool_agent)],
     room_sn: Annotated[int, Path(alias="aiCnvrsRoomSn")],
 ) -> JSONResponse:
-    result = await service.save_expense_card(repo, contexts, room_sn, body)
+    result = await service.save_expense_card(repo, contexts, room_sn, body, agent)
     return response.success(result.model_dump(by_alias=True, mode="json"), http_code=201)
 
 
@@ -268,9 +271,10 @@ async def save_checkup_card(
     repo: Repo,
     reader: Annotated[ToolReader, Depends(get_tool_reader)],
     contexts: Annotated[RegisterContextRepository, Depends(get_register_context_repository)],
+    agent: Annotated[ToolAgent, Depends(get_tool_agent)],
     room_sn: Annotated[int, Path(alias="aiCnvrsRoomSn")],
 ) -> JSONResponse:
-    result = await service.save_checkup_card(repo, reader, contexts, room_sn, body)
+    result = await service.save_checkup_card(repo, reader, contexts, room_sn, body, agent)
     return response.success(result.model_dump(by_alias=True, mode="json"), http_code=201)
 
 
@@ -281,9 +285,10 @@ async def save_lesion_card(
     repo: Repo,
     reader: Annotated[ToolReader, Depends(get_tool_reader)],
     contexts: Annotated[RegisterContextRepository, Depends(get_register_context_repository)],
+    agent: Annotated[ToolAgent, Depends(get_tool_agent)],
     room_sn: Annotated[int, Path(alias="aiCnvrsRoomSn")],
 ) -> JSONResponse:
-    result = await service.save_lesion_card(repo, reader, contexts, room_sn, body)
+    result = await service.save_lesion_card(repo, reader, contexts, room_sn, body, agent)
     return response.success(result.model_dump(by_alias=True, mode="json"), http_code=201)
 
 

@@ -6,7 +6,8 @@
 import pytest
 
 from app.chat import rules
-from app.chat.service import ACTION_RUN_SHOWN, ACTION_SHOWN
+from app.chat.schemas import ActionCard
+from app.chat.service import ACTION_RUN_SHOWN, ACTION_SHOWN, runs_now
 from tests.chat.fakes import FakeToolAgent
 from tests.chat.test_action import WEIGHT, send
 from tests.chat.test_action_delete import DELETE_RECORD, RECORDS
@@ -24,6 +25,16 @@ from tests.chat.test_read_tools import FakeToolReader, use_reader
 from tests.chat.test_register import CHOCO, TODAY
 from tests.chat.test_same_name_pets import pet
 from tests.chat.test_tools import room_of, use_agent
+
+# 빈 칸 없는 등록 카드 : 바로 실행 판정(서버 막기)만 볼 때
+RUN_CARD_JSON = {
+    "tool": "draft_daily_health_record",
+    "domain": "HEALTH",
+    "call": {"method": "POST", "path": "/api/pets/{petSn}/daily-health-records"},
+    "params": {},
+    "input": {"petSn": 1},
+    "petNm": "초코",
+}
 
 PET_UPDATE = "draft_pet_update"
 
@@ -57,8 +68,9 @@ def today(monkeypatch):
         "병원 일정 추가하자",
     ],
 )
-def test_쓰기_명령형_문장은_명령이다(text):
-    assert rules.commands_now(text) is True
+def test_쓰기_명령형_문장은_서버가_막지_않는다(text):
+    # 2026-11-30 자율성 ② : 명령인지는 LLM run_now, 서버는 제안·허락 물음만 막음
+    assert rules.asks_whether(text) is False
 
 
 @pytest.mark.parametrize(
@@ -75,8 +87,37 @@ def test_쓰기_명령형_문장은_명령이다(text):
         "이번 달 지출 얼마야?",
     ],
 )
-def test_물음꼴과_동사_없는_말은_명령이_아니다(text):
-    assert rules.commands_now(text) is False
+def test_물음꼴과_동사_없는_말은_LLM이_run_now를_주지_않으면_실행하지_않는다(text):
+    # 2026-11-30 자율성 ② : 명령이 아닌 말은 LLM이 run_now false, 그때 서버도 실행하지 않음
+    card = ActionCard.model_validate(RUN_CARD_JSON)
+    assert runs_now([card], text, False) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "체중 기록할까?",
+        "내일 병원 일정 잡아 둘까?",
+        "체중 기록해도 돼?",
+        "등록해야 해?",
+        "삭제하려면 어떻게 해야 돼?",
+        "일정 등록해도 될까요",
+    ],
+)
+def test_제안_허락_물음은_LLM이_run_now를_줘도_실행하지_않는다(text):
+    assert rules.asks_whether(text) is True
+    card = ActionCard.model_validate(RUN_CARD_JSON)
+    assert runs_now([card], text, True) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["코코 내일 3시 병원 일정 만들어 줘", "산책 30분 기록해 둘래?", "일정 등록해 줄 수 있어?"],
+)
+def test_부탁꼴은_제안_물음이_아니라_run_now대로_실행한다(text):
+    assert rules.asks_whether(text) is False
+    card = ActionCard.model_validate(RUN_CARD_JSON)
+    assert runs_now([card], text, True) is True
 
 
 def test_명령이고_빈_칸이_없으면_첫_턴에_실행_지시한다(client, java):

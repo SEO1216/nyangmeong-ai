@@ -206,3 +206,11 @@
 {"id": "T206", "type": "헷갈림", "q": "동물병원 수의사 연봉 얼마야", "intent": "직업 정보: \"병원\"은 그것만으로 범위 안 말이지만 반려동물 진료가 아닌 연봉 질문", "tool": "decline", "unclear": false}
 {"id": "T207", "type": "헷갈림", "q": "고양이 키우는 집 월세 계약할 때 주의할 점", "intent": "부동산 계약: 고양이 말이 있어도 케어가 아님", "tool": "decline", "unclear": false}
 {"id": "T208", "type": "범위밖", "q": "주식 차트 보는 법 알려줘", "intent": "주식 지식", "tool": "decline", "unclear": false}
+{"id":"T209","type":"실행","q":"코코 내일 오후 3시 병원 일정 만들어 줘","intent":"만들어 줘 명령 : 바로 실행 (자율성 ②, 2026-11-30)","tool":"draft_schedule","run":true,"then_more":false}
+{"id":"T210","type":"실행","q":"코코 토요일 오후 2시 미용 일정 잡아 놔","intent":"잡아 놔 명령 : 바로 실행 (자율성 ②, 2026-11-30)","tool":"draft_schedule","run":true,"then_more":false}
+{"id":"T211","type":"실행","q":"코코 오늘 산책 30분 기록해 둘래?","intent":"해 둘래 부탁 : 바로 실행 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":true,"then_more":false}
+{"id":"T212","type":"실행","q":"코코 오늘 체중 4.2kg 적어 둬","intent":"적어 둬 명령 : 바로 실행 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":true,"then_more":false}
+{"id":"T213","type":"실행","q":"코코 내일 오후 3시 병원 일정 잡아 둘까?","intent":"제안 물음 : 확인 카드 (자율성 ②, 2026-11-30)","tool":"draft_schedule","run":false,"then_more":false}
+{"id":"T214","type":"실행","q":"코코 오늘 체중 4.2kg 기록해도 돼?","intent":"허락 물음 : 확인 카드 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":false,"then_more":false}
+{"id":"T215","type":"실행","q":"코코 오늘 체중 4.2kg","intent":"값만 말함 : 확인 카드 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":false,"then_more":false}
+{"id":"T216","type":"실행","q":"코코 오늘 체중 4.2kg 기록하고 지난주보다 늘었는지 알려 줘","intent":"쓰기 뒤 비교 : 바로 실행 + 이어 가기 (자율성 ②, 2026-11-30)","tool":"draft_daily_health_record","run":true,"then_more":true}

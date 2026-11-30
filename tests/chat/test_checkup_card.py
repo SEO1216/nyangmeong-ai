@@ -112,9 +112,9 @@ def test_검진기록이_1건이면_카드에_채우고_요약_글을_저장한�
     assert data["noCardReason"] is None
     assert reader.calls == [(CHECKUPS, {})]
     text = data["messages"][0]["cnvrsCn"]
-    assert text.startswith(
-        "검사결과지 분석 — 혈액검사 3항목\n초코의 검사 수치를 이렇게 저장할까요?"
-    )
+    # 2026-11-30 자율성 ② : 틀 문장 없이 머리에 반려동물 이름, 다음 줄부터 항목
+    assert text.startswith("검사결과지 분석 — 초코 혈액검사 3항목\n- WBC")
+    assert "할까요?" not in text
     assert "- WBC 12.3 10^3/uL (참고 6~17)" in text
     assert "- SDMA 14 ug/dL" in text
     assert "T4" not in text

@@ -16,6 +16,9 @@ from pydantic.alias_generators import to_camel
 
 from app.chat import agentstate, catalog, rules, tools, turnlog
 from app.chat.clients import (
+    CARD_ANALYSIS_NOTE,
+    CARD_ASK_FREE_NOTE,
+    CARD_GUIDE_NOTE,
     PTC_CALL_LIMIT,
     TOOL_LIMIT,
     AnswerError,
@@ -482,6 +485,11 @@ class Judged:
     reply: str | None = None
     # FALLBACK(decline)·ROUTE(navigate) : LLM이 도구 인자로 쓴 안내 글 (2026-11-28)
     message: str | None = None
+    # ACTION : 쓰기 도구를 고른 LLM의 바로 실행·이어 가기 판정 (2026-11-30 자율성 ②)
+    # 카드 여럿이면 run_now는 모두 참일 때, then_more는 마지막 카드 값
+    said: tools.Said = tools.Said()
+    # SEARCH 고정 안내 글(대상 못 찾음·없는 반려동물 이름, 추가-2 B) : 답하기 전에 LLM이 다시 씀
+    fixed: str | None = None
 
 
 def _guide_shortcut(chunk_id: str) -> Intent | None:
@@ -608,6 +616,7 @@ async def _chain_cards(
     # 고른 카드 (도구, input) : 같은 도구를 값만 달리 다시 고를 때 비교 (에이전트 ④)
     chosen: list[dict] = [{"tool": judged.tool, "input": judged.action or {}}]
     names = list(judged.pet_names)
+    run_now, last = judged.said.run_now, judged.said
     more: list[tuple[str, dict, tuple[str, ...]]] = []
     messages = context
     current = decision
@@ -628,6 +637,7 @@ async def _chain_cards(
                     picked.append(call.name)
                     chosen.append({"tool": call.name, "input": nxt.action or {}})
                     names.extend(nxt.pet_names)
+                    run_now, last = run_now and call.said.run_now, call.said
                     used.append(call.use_id)
                     more.append((call.name, nxt.action or {}, nxt.rejected))
                 if stop or len(picked) >= ACTION_MAX_CARDS or not rules.chains_more(text):
@@ -652,7 +662,8 @@ async def _chain_cards(
         )
     if more:
         logger.info("한 메시지 쓰기 카드 %d장: %s", len(picked), ", ".join(picked))
-    return replace(judged, more=tuple(more), pet_names=tuple(dict.fromkeys(names)))
+    said = tools.Said(run_now, last.then_more)
+    return replace(judged, more=tuple(more), pet_names=tuple(dict.fromkeys(names)), said=said)
 
 
 def _chained_card(
@@ -739,7 +750,9 @@ async def _unknown_pet_judged(
     logger.info("쓰기 카드 반려동물 이름 목록에 없음: %d개", len(unknown))
     turnlog.tag(PET_UNKNOWN_TAG)
     message = pet_unknown_text(PET_UNKNOWN, unknown, pets=_pet_names(pets)) if pets else READ_NO_PET
-    return Judged(Intent(kind=IntentKind.SEARCH), stream=_fixed(message), notice=False)
+    return Judged(
+        Intent(kind=IntentKind.SEARCH), stream=_fixed(message), notice=False, fixed=message
+    )
 
 
 def _prior_for(
@@ -908,8 +921,10 @@ def _card_judged(
     if catalog.missing_target_ids(card, values):
         # 경로·본문 필수 번호 칸은 카드에서 고를 수 없음 : 안내 글(SEARCH), 고지 없음
         logger.info("쓰기 도구 대상 번호 없음: %s", call.name)
-        stream = _fixed(_target_missing(card))
-        return Judged(Intent(kind=IntentKind.SEARCH), stream=stream, notice=False)
+        message = _target_missing(card)
+        return Judged(
+            Intent(kind=IntentKind.SEARCH), stream=_fixed(message), notice=False, fixed=message
+        )
     # 반려동물별로 나눈 같은 도구 카드가 여럿이면 카드마다 그 input을 바탕으로 (2026-11-23)
     same = [no for no, draft in enumerate(priors) if draft.tool == call.name]
     per_prior = (
@@ -924,6 +939,7 @@ def _card_judged(
         rejected=rejected,
         per_prior=per_prior,
         pet_names=tuple(catalog.said_pet_names(args)),
+        said=call.said,
     )
 
 
@@ -1036,6 +1052,8 @@ class _Trace:
         self.key = ""
         # 이력(최근 턴) AI 메시지의 결과 글 "✔ …" 줄 : 같은 쓰기 반복 막기(frontend-dc ③)
         self.done_before: list[str] = []
+        # 결과 답변 중 고른 쓰기 카드의 LLM 판정(자율성 ②) : _search_answer의 바로 실행·pending
+        self.said = tools.Said()
 
     def note(self, tool: str, result: str) -> None:
         self.notes.append(rules.AGENT_READ_NOTE.format(tool=tool, result=result))
@@ -1451,6 +1469,8 @@ class _Follow:
         self.code_calls = 0
         # 이어 간 실패(도구·인자·그때 읽은 번호) : 새 결과 없이 같은 실패면 끊음
         self.failed: set[tuple[str, str, tuple]] = set()
+        # 결과 뒤 고른 쓰기 카드의 LLM 판정(자율성 ②)
+        self.said = tools.Said()
         if trace is not None:
             trace.follow = self
 
@@ -1503,6 +1523,9 @@ class _Follow:
             )
             shown = await fill_current_values(shown, self.read.reader)
             self.cards.append(shown)
+            self.said = call.said
+            if self.read.trace is not None:
+                self.read.trace.said = call.said
             shown_text = ACTION_SHOWN
             if self.runs_now():
                 shown_text = rules.AGENT_RUN_SHOWN if self._continues() else ACTION_RUN_SHOWN
@@ -1555,18 +1578,15 @@ class _Follow:
             turn = trace.turn
             return (
                 not self.read.priors
-                and _runs(turn, cards, trace.key)
+                and _runs(turn, cards, self.said, trace.key)
                 and _agent_allows(turn, cards)
             )
-        return not self.read.priors and runs_now(cards, self.text)
+        return not self.read.priors and _runs_said(cards, self.text, self.said, "")
 
     def _continues(self) -> bool:
-        # 바로 실행한 뒤 이어 가는 카드인지(_pending과 같은 문장 판정) : 키 있음 + 카드 뒤 할 일
+        # 바로 실행한 뒤 이어 가는 카드인지(_pending과 같은 판정) : 키 있음 + LLM then_more
         trace = self.read.trace
-        if trace is None or not trace.key:
-            return False
-        # _pending과 같은 판정 : 이 턴 실행 끝난 카드 + 지금까지 보인 카드
-        return rules.agent_pending(self.text, len(trace.done) + len(self.cards or []))
+        return trace is not None and bool(trace.key) and self.said.then_more
 
     async def code(self, call: tools.ToolCall) -> str:
         """코드 실행 안에서 부른 도구(프로그래밍식 도구 호출 시험, 2026-11-26)
@@ -1987,7 +2007,7 @@ async def _run_turn(
                 if register is None or not priors:
                     raise
                 # 카드 턴에 도구 고르기 장애 : 실행하지 않고 카드를 그대로 다시 줌 (2026-11-28)
-                await _keep_cards(turn, priors, repo, register, emit)
+                await _keep_cards(turn, priors, repo, register, emit, agent, _left(turn_started))
                 return
             if judged.reply is not None:
                 if register is None:
@@ -1995,10 +2015,18 @@ async def _run_turn(
                 else:
                     # 떠 있는 카드 실행·버리기를 LLM이 고름(run_card·drop_card, 2026-11-28)
                     record.reply = judged.reply
-                    await _action_answer(judged.reply, turn, priors, repo, register, emit)
+                    await _action_answer(
+                        judged.reply, turn, priors, repo, register, emit, agent, context
+                    )
                     return
             if judged.intent.kind is IntentKind.ACTION and judged.pet_names:
                 judged = await _unknown_pet_judged(judged, text, register.contexts)
+        if judged.fixed is not None:
+            # 추가-2 B : 고정 안내 글을 앞 대화에 맞게 LLM이 다시 씀(실패면 고정 글)
+            worded = await card_message(
+                agent, context, judged.fixed, [], False, _left(turn_started), note=CARD_GUIDE_NOTE
+            )
+            judged = replace(judged, stream=_fixed(worded))
         emit(("intent", judged.intent))
         kind = judged.intent.kind
         if kind is IntentKind.SEARCH:
@@ -2039,14 +2067,23 @@ async def _run_turn(
                 cards = [await fill_current_values(card, reader) for card in cards]
             runs = (
                 _fills_only_blanks(turn.priors(), cards)
-                and _runs(turn, cards, agent_key)
+                and _runs(turn, cards, judged.said, agent_key)
                 and _agent_allows(turn, cards)
             )
             if runs and _repeated(trace, cards):
                 # frontend-dc ③ : 이력에 같은 결과 글이 있으면 바로 실행하지 않고 확인 카드로
                 logger.info("같은 쓰기 반복, 확인 카드로: %s", ", ".join(c.tool for c in cards))
                 turnlog.tag(WRITE_REPEAT)
-                saved = await _save(repo, turn.room_sn, repeat_ask_message(cards, text), True)
+                # 추가-2 C : 반복 안내 글도 카드 글처럼 LLM이 다시 씀
+                repeat_text = await card_message(
+                    agent,
+                    context,
+                    repeat_ask_message(cards, text),
+                    cards,
+                    False,
+                    _left(turn_started),
+                )
+                saved = await _save(repo, turn.room_sn, repeat_text, True)
                 emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
                 return
             if runs:
@@ -2065,7 +2102,7 @@ async def _run_turn(
                 saved = await _save(repo, turn.room_sn, run_text, True)
                 # 에이전트 ③ : 첫 고르기 1번 + 이어 고른 카드 수
                 calls = trace.used + 1 + len(judged.more)
-                pending = _pending(turn, agent_key, trace, cards, calls)
+                pending = _pending(turn, agent_key, trace, cards, calls, judged.said)
                 done = AnswerDone(
                     message=saved, action=cards[0], actions=cards, execute=True, pending=pending
                 )
@@ -2185,12 +2222,13 @@ async def _search_answer(
         _STEP_SINK.reset(sink)
     body = "".join(chunks)
     action = cards[0] if cards else None
+    said = trace.said if trace is not None else tools.Said()
     # 동사형 명령(2026-11-26) : READ 뒤 카드도 빈 칸이 없으면 이 턴에 실행 지시(완료 답변만)
     execute = (
         complete
         and action is not None
         and _fills_only_blanks(turn.priors(), [action])
-        and _runs(turn, [action], agent_key)
+        and _runs(turn, [action], said, agent_key)
         and _agent_allows(turn, [action])
         and not _repeated(trace, [action])
     )
@@ -2221,7 +2259,7 @@ async def _search_answer(
         turnlog.tag(turnlog.RUN_NOW)
         if trace is not None:
             calls = trace.follow.calls if trace.follow is not None else trace.used + 1
-            pending = _pending(turn, agent_key, trace, [action], calls)
+            pending = _pending(turn, agent_key, trace, [action], calls, said)
     done = AnswerDone(
         message=message,
         shortcut=shortcut,
@@ -2241,7 +2279,8 @@ def _read_card_extra(body: str, card: ActionCard, said: str, run: bool) -> str:
     draft = action_run_message([card], said) if run else action_ask_message(card, said)
     for tag in turnlog.text_tags(draft):
         turnlog.tag(tag)
-    if _card_text_keeps(draft, body, [card], run):
+    # 흘린 READ 답은 카드를 묻지 않을 수 있어 따옴표 확인 말까지 대조(추가-3 뒤에도 그대로)
+    if _card_text_keeps(draft, body, [card], run, quotes=True):
         return ""
     logger.info("READ 뒤 카드 글: 값 대조 실패, 고정 글 덧붙임")
     return "\n\n" + draft
@@ -2298,15 +2337,16 @@ def _trace_of(carry: AgentCarry | None) -> _Trace:
     return _Trace(TOOL_LIMIT - carry.state.left, carry.seen, carry.done)
 
 
-def _runs(turn: Turn, cards: Sequence[ActionCard], key: str) -> bool:
-    """바로 실행 판정 : 지금 동사형 명령(runs_now) 또는 이어 가기 키가 있을 때 쓰기 뒤 다른 일이
-    이어지는 명령("기록하고 … 알려 줘", rules.agent_command). 빈 칸·삭제 동사 규칙은 같음"""
-    text = turn.question.cnvrs_cn
-    if runs_now(cards, text):
-        return True
-    if not key or not cards or not rules.agent_command(text):
+def _runs(turn: Turn, cards: Sequence[ActionCard], said: tools.Said, key: str) -> bool:
+    """바로 실행 판정 (2026-11-30 자율성 ②) : 도구 고르기 LLM의 run_now + 서버 막기(_runs_said)"""
+    return _runs_said(cards, turn.question.cnvrs_cn, said, key)
+
+
+def _runs_said(cards: Sequence[ActionCard], text: str, said: tools.Said, key: str) -> bool:
+    # 카드 뒤 남은 일(then_more)이 있는데 이어 가기 키가 없으면 남은 일을 못 하므로 확인 카드로
+    if said.then_more and not key:
         return False
-    return not _missing_lines(list(cards)) and _delete_confirmed(cards, text)
+    return runs_now(cards, text, said.run_now)
 
 
 def _fills_only_blanks(priors: Sequence[ActionDraft], cards: Sequence[ActionCard]) -> bool:
@@ -2361,15 +2401,14 @@ def _pending(
     trace: _Trace,
     cards: Sequence[ActionCard],
     calls: int,
+    judged: tools.Said,
 ) -> AgentPending | None:
-    """done.pending (4절) : 바로 실행하는 카드이고 카드 뒤 할 일이 남은 문장일 때만
-    - 키 없음·단순 명령·도구 상한 다 씀·토큰 48KB 넘음이면 None(지금 흐름)
+    """done.pending (4절) : 바로 실행하는 카드이고 LLM이 카드 뒤 남은 일이 있다고 했을 때만
+    - 키 없음·then_more 거짓(단순 명령)·도구 상한 다 씀·토큰 48KB 넘음이면 None(지금 흐름)
     - calls : 이 턴(이어 가기 포함) 지금까지 쓴 도구 호출 수"""
-    if not key or not cards:
+    if not key or not cards or not judged.then_more:
         return None
     said = turn.question.cnvrs_cn
-    if not rules.agent_pending(said, len(trace.done) + len(cards)):
-        return None
     left = TOOL_LIMIT - calls
     if left <= 0:
         logger.info("에이전트 도구 상한: pending 없음")
@@ -2849,7 +2888,6 @@ RECEIPT_DRUG_NAME_MAX = 40
 DRUG_DOSING = "HLTC0010"
 DRUG_ENDED = "HLTC0011"
 _PER_DAY = re.compile(r"(\d+)\s*회")
-RECEIPT_ASK = "이렇게 저장할까요?"
 RECEIPT_NEEDS_FORM = "반려동물별로 나눌 줄이 있어 영수증 확인 화면에서 저장해 주세요."
 RECEIPT_NO_TOOL = "영수증 확인 화면에서 저장할 수 있어요."
 RECEIPT_DRUGS_SKIPPED = "처방약 {count}건은 건강 일지에서 직접 입력해 주세요."
@@ -3071,6 +3109,7 @@ async def save_receipt_card(
     checker: ReceiptSaveChecker,
     room_sn: int,
     request: ReceiptCardRequest,
+    agent: ToolAgent | None = None,
 ) -> ReceiptCardResult:
     """영수증 분석 결과 요약 AI 메시지 + 영수증 저장 확인 카드(카드는 미저장)
     - 줄 배정이 필요하면(구역 이름 불일치·반려동물 없음) 카드 없이 NEEDS_FORM
@@ -3107,17 +3146,17 @@ async def save_receipt_card(
                 notes = await _receipt_check(checker, request.recpt_sn, values, rows)
                 card = action_card(entry, values, list(pets), [], None, None)
                 names = {pet.pet_sn: pet.pet_nm for pet in pets}
-                lines.append(RECEIPT_ASK)
                 lines += [_receipt_line(line, names) for line in values[RECEIPT_ROWS]]
                 if skipped:
                     lines.append(RECEIPT_DRUGS_SKIPPED.format(count=skipped))
                 lines += notes
                 lines += _missing_lines([card]) or [ACTION_ASK_CONFIRM]
                 logger.info("영수증 저장 카드: %d줄 약 못 실음 %d", len(rows), skipped)
+    text = await analysis_text(agent, lines[:1], lines[1:], card)
     saved: list[ConversationMessage] = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
-    saved.append(await repo.add_message(room_sn, ROLE_AI, "\n".join(lines)))
+    saved.append(await repo.add_message(room_sn, ROLE_AI, text))
     return ReceiptCardResult(messages=saved, action=card, no_card_reason=reason)
 
 
@@ -3125,7 +3164,6 @@ async def save_receipt_card(
 # image-intent EXPENSE_RECEIPT -> /ai/receipts(가계부 AIMC0027) -> 요약 글 + 지출 등록 확인 카드
 EXPENSE_TOOL = "draft_expense"
 EXPENSE_PREFIX = "가계부 영수증 분석 — "
-EXPENSE_ASK = "가계부에 이렇게 적을까요?"
 EXPENSE_NO_TOOL = "가계부에서 직접 등록할 수 있어요."
 EXPENSE_DETAIL_MAX = 1000
 EXPENSE_PLACE_MAX = 80
@@ -3199,6 +3237,7 @@ async def save_expense_card(
     contexts: RegisterContextRepository,
     room_sn: int,
     request: ExpenseCardRequest,
+    agent: ToolAgent | None = None,
 ) -> ExpenseCardResult:
     """가계부 영수증 분석 결과 요약 AI 메시지 + 지출 등록 확인 카드(카드는 미저장)
     - 인식 실패·오류·취소는 요약만, 도구 목록에 없으면 NO_TOOL"""
@@ -3215,13 +3254,13 @@ async def save_expense_card(
             pets = await contexts.get_pets()
             values = _expense_values(entry, request, pets)
             card = action_card(entry, values, list(pets), [], None, None)
-            lines.append(EXPENSE_ASK)
             lines += _missing_lines([card]) or [ACTION_ASK_CONFIRM]
             logger.info("지출 등록 카드: 빈 칸 %d", len(card.missing))
+    text = await analysis_text(agent, lines[:1], lines[1:], card)
     saved: list[ConversationMessage] = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
-    saved.append(await repo.add_message(room_sn, ROLE_AI, "\n".join(lines)))
+    saved.append(await repo.add_message(room_sn, ROLE_AI, text))
     return ExpenseCardResult(messages=saved, action=card, no_card_reason=reason)
 
 
@@ -3846,14 +3885,18 @@ async def _action_answer(
     repo: ConversationRepository,
     register: RegisterDeps,
     emit: Callable[[Event | None], None],
+    agent: ToolAgent | None = None,
+    context: Sequence[dict] = (),
 ) -> None:
     # 확인 말 : 빈 칸이 없으면 React에 실행 지시(execute), 있으면 빈 칸 되물음. 취소 말 : 카드 버림
+    # 추가-2 A(2026-11-30) : 저장 글은 고정 글을 초안으로 LLM이 다시 씀(실패면 고정 글)
     # 여러 명령 ② : 카드가 여럿이면 모두 빈 칸이 없을 때만 실행 지시, 취소 말은 모두 버림
     entries = [e for draft in priors if (e := tools.card_entry(draft.tool)) is not None]
     emit(("intent", Intent(kind=IntentKind.ACTION)))
     verb = _joined_verb([entry_verb(entry) for entry in entries])
     if reply == rules.ACTION_CANCEL or not entries:
         drop = ACTION_DROP_MESSAGE.replace(ACTION_VERB_ADD, verb)
+        drop = await _worded_answer(agent, context, drop, [], False, CARD_GUIDE_NOTE)
         saved = await _save(repo, turn.room_sn, drop, True)
         emit(("done", AnswerDone(message=saved)))
         return
@@ -3861,20 +3904,43 @@ async def _action_answer(
     cards = [card for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
     missing = _missing_lines(cards)
     if missing:
-        saved = await _save(repo, turn.room_sn, "\n".join(missing), True)
+        ask = await _worded_answer(agent, context, "\n".join(missing), cards, False)
+        saved = await _save(repo, turn.room_sn, ask, True)
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
     # 자기 동사가 있는 삭제류 카드(해제 등)는 LLM이 확인으로 고르면 "응"도 실행 (2026-11-28 추가-4)
     confirmed = _delete_verb(cards) is not None or _delete_confirmed(cards, turn.question.cnvrs_cn)
     if not confirmed:
         # 삭제 카드는 "응"·"네"만으로 지우지 않음 : 삭제 동사(섞이면 "진행"도)가 든 말만
-        saved = await _save(repo, turn.room_sn, ACTION_DELETE_CONFIRM, True)
+        confirm = await _worded_answer(
+            agent, context, ACTION_DELETE_CONFIRM, cards, False, CARD_GUIDE_NOTE
+        )
+        saved = await _save(repo, turn.room_sn, confirm, True)
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
     logger.info("확인 카드 실행 지시: %s", ", ".join(card.tool for card in cards))
-    saved = await _save(repo, turn.room_sn, _execute_line(cards), True)
+    run = await _worded_answer(agent, context, _execute_line(cards), cards, True)
+    saved = await _save(repo, turn.room_sn, run, True)
     done = AnswerDone(message=saved, action=cards[0], actions=cards, execute=True)
     emit(("done", done))
+
+
+# 확인·취소 말 응답 글 (2026-11-30 추가-2 A) : 이 시간이 넘으면 고정 글
+ANSWER_TEXT_SEC = 8.0
+
+
+async def _worded_answer(
+    agent: ToolAgent | None,
+    context: Sequence[dict],
+    draft: str,
+    cards: list[ActionCard],
+    run: bool,
+    note: str | None = None,
+) -> str:
+    # 도구 LLM이 없으면(테스트·옛 호출) 고정 글 그대로
+    if agent is None:
+        return draft
+    return await card_message(agent, list(context), draft, cards, run, ANSWER_TEXT_SEC, note=note)
 
 
 async def _keep_cards(
@@ -3883,14 +3949,22 @@ async def _keep_cards(
     repo: ConversationRepository,
     register: RegisterDeps,
     emit: Callable[[Event | None], None],
+    agent: ToolAgent | None = None,
+    limit_sec: float = 0.0,
 ) -> None:
     # 카드 턴에 도구 고르기 장애·시간 초과 : 실행하지 않고 돌려받은 카드를 그대로 다시 줌
+    # 추가-2 A : 안내 글은 남은 시간 안에서 LLM이 다시 씀(장애가 이어지면 고정 글)
     logger.warning("카드 턴 도구 고르기 실패: 카드 %d장 다시 줌", len(priors))
     entries = [e for draft in priors if (e := tools.card_entry(draft.tool)) is not None]
     pets = await register.contexts.get_pets() if any(_uses_pets(e) for e in entries) else []
     cards = [card for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
     emit(("intent", Intent(kind=IntentKind.ACTION)))
-    saved = await _save(repo, turn.room_sn, ACTION_RETRY_MESSAGE, True)
+    retry = ACTION_RETRY_MESSAGE
+    if agent is not None and limit_sec > 0:
+        retry = await card_message(
+            agent, [], retry, cards, False, min(limit_sec, ANSWER_TEXT_SEC), note=CARD_GUIDE_NOTE
+        )
+    saved = await _save(repo, turn.room_sn, retry, True)
     if not cards:
         emit(("done", AnswerDone(message=saved)))
         return
@@ -3903,11 +3977,12 @@ def _execute_line(cards: Sequence[ActionCard]) -> str:
     return _worded(ACTION_EXECUTE_PHOTO_MESSAGE if photo else ACTION_EXECUTE_MESSAGE, cards)
 
 
-def runs_now(cards: Sequence[ActionCard], text: str) -> bool:
+def runs_now(cards: Sequence[ActionCard], text: str, run_now: bool) -> bool:
     """동사형 명령(2026-11-26 팀 합의) : 첫 턴에 확인 말 없이 바로 실행할지
-    - 쓰기 명령형 문장이고 말로 물을 빈 칸(같은 이름 반려동물 포함)이 없을 때
-    - 삭제 카드는 삭제 동사가 든 말일 때만(섞이면 "진행"도)"""
-    if not cards or not rules.commands_now(text):
+    - run_now : 도구 고르기 LLM이 바로 하라는 명령·부탁으로 봄(2026-11-30 자율성 ②)
+    - 서버 막기 : 제안·허락 물음("잡아 둘까?")이 아니고 말로 물을 빈 칸(같은 이름 반려동물 포함)이
+      없을 때. 삭제 카드는 삭제 동사가 든 말일 때만(섞이면 "진행"도)"""
+    if not cards or not run_now or rules.asks_whether(text):
         return False
     return not _missing_lines(list(cards)) and _delete_confirmed(cards, text)
 
@@ -3921,6 +3996,37 @@ _CARD_FRAME = re.compile(r"이렇게\w*할까요")
 _CARD_DONE = re.compile(r"(기록|등록|저장|수정|삭제|변경|추가|완료)(했|됐|되었)|남겼|바꿨|지웠")
 
 
+# 분석 카드 글 (2026-11-30 추가-1) : 카드 글과 같은 LLM 다시 쓰기, 이 시간이 넘으면 고정 글
+ANALYSIS_TEXT_SEC = 8.0
+
+
+async def analysis_text(
+    agent: ToolAgent | None,
+    head: list[str],
+    body: list[str],
+    card: ActionCard | None,
+) -> str:
+    """영수증·가계부·검사결과지·피부·눈 분석 카드 글 (2026-11-30 추가-1)
+    - head(요약 머리 줄 등 사실 줄)는 그대로, body(항목 줄·안내·확인 말)는 LLM이 다시 쓴 글
+    - 카드 없음·도구 LLM 없음이면 LLM을 부르지 않음. 빈 글·장애·시간 초과·값 대조 실패면 고정 글"""
+    fixed = "\n".join([*head, *body])
+    if card is None or agent is None or not body:
+        return fixed
+    context = [{"role": "assistant", "content": "\n".join(head)}]
+    draft = "\n".join(body)
+    text = await card_message(
+        agent, context, draft, [card], False, ANALYSIS_TEXT_SEC, note=CARD_ANALYSIS_NOTE
+    )
+    if text == draft:
+        return fixed
+    # 추가-2 D : 줄 항목("- 초코 · 44,000원 · 약 1건")은 글자 그대로여야 함
+    items = [line for line in body if line.startswith("- ")]
+    if any(line not in text.splitlines() for line in items):
+        logger.info("분석 카드 글: 줄 항목 바뀜, 고정 글")
+        return fixed
+    return "\n".join([*head, text])
+
+
 async def card_message(
     agent: ToolAgent,
     context: list[dict],
@@ -3928,8 +4034,10 @@ async def card_message(
     cards: list[ActionCard],
     run: bool,
     limit_sec: float,
+    note: str | None = None,
 ) -> str:
     """쓰기 카드 글 (2026-11-29 ⑤) : 고정 글(draft)을 초안으로 LLM이 다시 쓴 글
+    - note : 초안 뒤 지시(안내 글·분석 카드 글, 2026-11-30 추가-2). 없으면 카드 글 기본 지시
     - 빈 글·장애·시간 초과·값 대조 실패면 고정 글. 턴 기록 태그는 고정 초안 기준
     - run : 바로 실행 글(확인 말 없음), 아니면 확인 카드 글"""
     for tag in turnlog.text_tags(draft):
@@ -3938,9 +4046,15 @@ async def card_message(
     if write is None:
         return draft
     shown = [card.model_dump(mode="json", by_alias=True, exclude_none=True) for card in cards]
+    if note is None and not run and cards and not any(is_delete(card) for card in cards):
+        # 추가-3 : 삭제가 아닌 확인 카드 글은 따옴표 확인 말 없이 자연스럽게 묻게
+        note = CARD_ASK_FREE_NOTE
     try:
         async with asyncio.timeout(limit_sec):
-            text = await write(context, draft, shown, run)
+            if note is None:
+                text = await write(context, draft, shown, run)
+            else:
+                text = await write(context, draft, shown, run, note=note)
     except TimeoutError:
         logger.info("카드 글: 시간 초과, 고정 글")
         return draft
@@ -3953,7 +4067,9 @@ async def card_message(
     return text.strip()
 
 
-def _card_text_keeps(draft: str, text: str, cards: list[ActionCard], run: bool) -> bool:
+def _card_text_keeps(
+    draft: str, text: str, cards: list[ActionCard], run: bool, quotes: bool = False
+) -> bool:
     # 초안의 숫자·확인 말·빈 칸 이름이 다시 쓴 글에 모두 있어야 함 (글과 카드 값이 맞게)
     # 띄어쓰기는 무시("검진유형"·"검진 유형")
     # 바로 실행 글은 아직 실행 전 : "기록했어요"·"완료했어요"처럼 끝난 일로 쓴 글을 막음
@@ -3967,7 +4083,12 @@ def _card_text_keeps(draft: str, text: str, cards: list[ActionCard], run: bool) 
         return _CARD_DONE.search(flat) is None
     if _CARD_FRAME.search(flat):
         return False
-    if any("".join(quoted.split()) not in flat for quoted in _CARD_QUOTED.findall(draft)):
+    # 추가-3(2026-11-30) : 따옴표 확인 말은 삭제 카드만 그대로("응"만으로 지우지 않으므로).
+    # 그 밖의 카드는 확인을 LLM(run_card)이 판단하므로 "이대로 등록할까요?"처럼 자유롭게
+    # quotes : READ 뒤 흘린 답 대조(_read_card_extra)는 늘 따옴표 확인 말까지
+    deleting = quotes or any(is_delete(card) for card in cards)
+    quoted = _CARD_QUOTED.findall(draft) if deleting else []
+    if any("".join(word.split()) not in flat for word in quoted):
         return False
     names = (_core_name(name) for card in cards for name in _missing_names(card))
     return all("".join(name.split()) in flat for name in names)
@@ -4348,7 +4469,8 @@ CHECKUP_MESSAGES = {
 }
 CHECKUP_COUNT = "혈액검사 {count}항목"
 CHECKUP_EMPTY = "읽은 혈액검사 항목이 없어요"
-CHECKUP_ASK = "{pet}검사 수치를 이렇게 저장할까요?"
+# 카드가 있으면 머리에 반려동물 이름 (2026-11-30 자율성 ② : "이렇게 저장할까요?" 틀 문장 뺌)
+CHECKUP_PET_COUNT = "{pet} 혈액검사 {count}항목"
 CHECKUP_MORE_ROWS = "외 {count}항목"
 CHECKUP_SKIPPED = (
     "수치나 단위를 읽지 못한 {count}항목은 빼 두었어요. 검진상세에서 직접 입력해 주세요."
@@ -4450,6 +4572,7 @@ async def save_checkup_card(
     contexts: RegisterContextRepository,
     room_sn: int,
     request: CheckupCardRequest,
+    agent: ToolAgent | None = None,
 ) -> CheckupCardResult:
     """검사결과지 분석 결과 요약 AI 메시지 + 검사 수치 저장 확인 카드(카드는 미저장)
     - 검진기록 1건이면 카드에 채우고, 여럿이면 빈 칸으로 두고 최근 3건을 글로 보인다
@@ -4491,11 +4614,12 @@ async def save_checkup_card(
                 values[CHECKUP_SN] = records[0][CHECKUP_SN]
             pets = await contexts.get_pets()
             card = action_card(entry, values, pets, [], request.pet_sn, request.pet_sn)
-            pet = f"{card.pet_nm}의 " if card.pet_nm else ""
             shown = [f"- {_row_text(entry, row)}" for row in rows[:CHECKUP_SHOW_ROWS]]
             if len(rows) > CHECKUP_SHOW_ROWS:
                 shown.append(CHECKUP_MORE_ROWS.format(count=len(rows) - CHECKUP_SHOW_ROWS))
-            lines += [CHECKUP_ASK.format(pet=pet), *shown, *skip_note, *note]
+            if card.pet_nm:
+                lines[0] = CHECKUP_PREFIX + CHECKUP_PET_COUNT.format(pet=card.pet_nm, count=count)
+            lines += [*shown, *skip_note, *note]
             if len(records) == 1:
                 lines += [CHECKUP_ONE_RECORD.format(record=_record_text(records[0]))]
                 lines += _missing_lines([card]) or [ACTION_ASK_CONFIRM]
@@ -4504,7 +4628,8 @@ async def save_checkup_card(
                 lines.append(CHECKUP_PICK_RECORD)
                 lines += [f"{no}. {_record_text(r)}" for no, r in enumerate(picks, start=1)]
             logger.info("검사 수치 확인 카드: %d줄 검진기록 %d건", len(rows), len(records))
-    saved = await repo.add_message(room_sn, ROLE_AI, "\n".join(lines))
+    text = await analysis_text(agent, lines[:1], lines[1:], card)
+    saved = await repo.add_message(room_sn, ROLE_AI, text)
     return CheckupCardResult(messages=[saved], action=card, no_card_reason=reason)
 
 
@@ -4529,7 +4654,8 @@ LESION_MESSAGES = {
     LesionResult.ERROR: "일시적인 오류로 분석하지 못했어요",
     LesionResult.CANCELED: "취소했어요",
 }
-LESION_ASK = "{pet}지속 관찰 항목으로 남길까요? 분석한 사진을 붙여 저장해요."
+# 2026-11-30 자율성 ② : 물음 틀 문장 대신 알림(분석한 사진을 붙인다는 정보는 남김)
+LESION_ASK = "{pet}지속 관찰 항목으로 남기면 분석한 사진도 함께 저장해요."
 LESION_EYE_REGION = "부위는 얼굴로 골라 두었어요. 왼쪽 눈인지 오른쪽 눈인지 말해 주시면 적을게요."
 LESION_NO_TOOL = "건강기록의 지속 관찰에서 직접 남길 수 있어요."
 # 이미 관찰 중인 항목 (2026-11-26) : 자동으로 바꾸지 않고 회원이 이름으로 고른다
@@ -4618,6 +4744,7 @@ async def save_lesion_card(
     contexts: RegisterContextRepository,
     room_sn: int,
     request: LesionCardRequest,
+    agent: ToolAgent | None = None,
 ) -> LesionCardResult:
     """피부·눈 분석 결과 요약 AI 메시지 + 지속 관찰 항목 확인 카드(카드는 미저장)"""
     title = LESION_TITLES[request.kind]
@@ -4632,6 +4759,8 @@ async def save_lesion_card(
     lines = [prefix + LESION_GRADES[request.grade]]
     lines += [f"- {f.lesion_nm} (확신도 {LESION_CONFIDENCES[f.cnfdnc]})" for f in request.findings]
     lines += [*request.guide, *([request.notice] if request.notice else [])]
+    # 추가-1 : 등급 줄·병변 줄·안내·고지는 그대로, 그 뒤 카드 안내만 LLM 글
+    facts = len(lines)
     lesions = [f for f in request.findings if f.lesion_cd != LESION_NORMAL]
     entry = tools.card_entry(OBSERVATION_TOOL)
     card: ActionCard | None = None
@@ -4673,5 +4802,6 @@ async def save_lesion_card(
             len(lesions),
             request.rule_version,
         )
-    saved = await repo.add_message(room_sn, ROLE_AI, "\n".join(lines))
+    text = await analysis_text(agent, lines[:facts], lines[facts:], card)
+    saved = await repo.add_message(room_sn, ROLE_AI, text)
     return LesionCardResult(messages=[saved], action=card)

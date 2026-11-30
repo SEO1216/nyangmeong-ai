@@ -10,7 +10,7 @@ import pytest
 
 from app.chat import rules, tools, turnlog
 from app.chat.clients import FOLLOW_ROUNDS, TOOL_LIMIT, AnthropicToolAgent, ReadMore, ToolFailed
-from tests.chat.fakes import FakeToolAgent
+from tests.chat.fakes import FakeToolAgent, judged_raw
 from tests.chat.test_action_update_follow import _read_decision
 from tests.chat.test_llm_clients import MODEL, FakeAnthropic, sse
 from tests.chat.test_messages import MessageJava, events, send
@@ -36,6 +36,7 @@ class RetryAgent(FakeToolAgent):
         self.results.append(result)
         if follow is not None:
             for round_no, (name, raw) in enumerate(self.follows[:FOLLOW_ROUNDS], start=2):
+                raw = judged_raw(name, raw, messages)
                 second = await follow(tools.parse(name, raw, f"toolu_{round_no}"))
                 self.results.append(second)
                 if not isinstance(second, (ReadMore, ToolFailed)):

@@ -191,7 +191,9 @@ def test_구역_없는_영수증은_한_줄에_전부_싣고_검진_종류만_�
     assert action["missing"] == ["pets[0].ckupTypeCd"]
     assert data["noCardReason"] is None
     text = data["messages"][0]["cnvrsCn"]
-    assert text.startswith("영수증 분석 — 메이 동물병원, 9월 28일, 44,000원\n이렇게 저장할까요?")
+    # 2026-11-30 자율성 ② : 틀 문장 없이 요약 줄 다음 바로 항목 줄
+    assert text.startswith("영수증 분석 — 메이 동물병원, 9월 28일, 44,000원\n- 초코 · 44,000원")
+    assert "할까요?" not in text
     assert "- 초코 · 44,000원 · 약 1건" in text
     assert "처방약 1건은 건강 일지에서 직접 입력해 주세요." in text
     assert "검진 종류" in text

@@ -150,6 +150,17 @@ def route_row(call: "ToolCall") -> rules.RouteRow | None:
 
 
 @dataclass(frozen=True)
+class Said:
+    """쓰기 도구를 고른 LLM의 판정 (2026-11-30 자율성 ②, catalog.WRITE_FLAGS)
+    - run_now : 회원이 확인 없이 바로 하라고 함 -> 서버 막기(빈 칸·삭제 동사·제안 물음)를 넘으면
+      실행
+    - then_more : 이 쓰기 뒤 같은 메시지에 남은 일이 있음 -> 바로 실행이면 done.pending"""
+
+    run_now: bool = False
+    then_more: bool = False
+
+
+@dataclass(frozen=True)
 class ToolCall:
     """LLM이 고른 도구와 검증한 인자. 검증 실패면 args None"""
 
@@ -158,6 +169,8 @@ class ToolCall:
     # Anthropic tool_use 블록 id·원 인자 : 서버 도구의 tool_result 응답용
     use_id: str = ""
     raw: dict | None = None
+    # 쓰기 도구의 판정 칸(run_now·then_more). 읽기·builtin 도구는 늘 기본값
+    said: Said = Said()
 
 
 def parse(name: str, raw: dict, use_id: str = "") -> ToolCall:
@@ -165,14 +178,20 @@ def parse(name: str, raw: dict, use_id: str = "") -> ToolCall:
     model = BUILTIN_MODELS.get(name) or (entry.model if entry is not None else None)
     if model is None:
         return ToolCall(name, None, use_id, raw)
+    said = Said()
+    values = raw
+    if entry is not None and entry.kind != "READ" and isinstance(raw, dict):
+        # 판정 칸은 검증 모델 밖 : 꺼내서 ToolCall.said로(true만 참)
+        said = Said(raw.get(catalog.RUN_NOW) is True, raw.get(catalog.THEN_MORE) is True)
+        values = {key: value for key, value in raw.items() if key not in catalog.WRITE_FLAGS}
     try:
-        args = model.model_validate(raw)
+        args = model.model_validate(values)
     except ValidationError:
-        return ToolCall(name, None, use_id, raw)
+        return ToolCall(name, None, use_id, raw, said)
     if entry is not None:
         # 도구 흐름의 코드 값은 Java 목록 코드로 검사 : 틀린 칸만 비움
         args = catalog.clean_codes(entry, args)
-    call = ToolCall(name, args, use_id, raw)
+    call = ToolCall(name, args, use_id, raw, said)
     if name == NAVIGATE and route_row(call) is None:
         return ToolCall(name, None, use_id, raw)
     return call

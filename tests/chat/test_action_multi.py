@@ -15,7 +15,7 @@ from app.chat.service import (
     ACTION_EXECUTE_MESSAGE,
     ACTION_MAX_CARDS,
 )
-from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent
+from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent, judged_raw
 from tests.chat.test_action import AJAX, send
 from tests.chat.test_messages import MessageJava, events
 from tests.chat.test_register import CHOCO, TODAY
@@ -63,6 +63,7 @@ class SequenceAgent(FakeToolAgent):
         if isinstance(pick, str):
             return ToolDecision(text=_chunks((pick, " 더 씀")))
         name, raw = pick
+        raw = judged_raw(name, raw, messages)
         use = {"type": "tool_use", "id": f"toolu_{no}", "name": name, "input": raw}
         return ToolDecision(call=tools.parse(name, raw, f"toolu_{no}"), content=(use,))
 

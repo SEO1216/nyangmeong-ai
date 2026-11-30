@@ -398,6 +398,24 @@ def _problem(tool: CatalogTool, prompt: ToolPrompt, source: str) -> str | None:
     return None
 
 
+# 쓰기 도구 판정 칸 (2026-11-30 자율성 ②) : Python 전용(to_java_name에 없어 Java로 안 감)
+# 뜻은 짧게, 규칙은 clients.TOOL_RULES "쓰기 실행" 한 곳. tools.parse가 꺼내 ToolCall에 둔다
+RUN_NOW = "run_now"
+THEN_MORE = "then_more"
+# 칸 설명은 짧게 : 쓰기 도구가 많아 도구 목록 토큰이 칸 수만큼 늘어남(2026-11-30 측정 +8%)
+WRITE_FLAGS = {
+    RUN_NOW: "바로 실행('쓰기 실행' 규칙)",
+    THEN_MORE: "뒤에 남은 일('쓰기 실행' 규칙)",
+}
+
+
+def _write_flags(schema: dict) -> dict:
+    props = schema.setdefault("properties", {})
+    for name, description in WRITE_FLAGS.items():
+        props[name] = {"type": "boolean", "description": description}
+    return schema
+
+
 def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
     fields: dict = {}
     to_java_name: dict[str, str] = {}
@@ -429,10 +447,11 @@ def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
     if PET_HOOKS & set(prompt.hooks) and PET_NAME not in fields:
         fields[PET_NAME] = (str | None, Field(None, description=PET_NAME_DESCRIPTION))
     model = create_model(_model_name(tool.name), **fields)
+    schema = _schema(model, codes, code_names, bounds, value_lists)
     definition = {
         "name": tool.name,
         "description": _description(prompt),
-        "input_schema": _schema(model, codes, code_names, bounds, value_lists),
+        "input_schema": schema if tool.kind == "READ" else _write_flags(schema),
     }
     rules = tuple(rule.required_if for rule in tool.rules if rule.required_if is not None)
     return CatalogEntry(

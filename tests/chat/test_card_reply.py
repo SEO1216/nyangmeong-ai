@@ -95,7 +95,8 @@ def test_삭제_카드에_응으로_run_card를_골라도_실행하지_않고_�
 def test_첫_턴_해제_명령은_바로_실행하지_않고_카드여야_한다():
     card = _card(UNLINK_TOOL, UNLINK["input"])
 
-    assert service.runs_now([card], "탄이 공동양육자 두부아빠 해제해줘") is False
+    # LLM이 run_now를 줘도 삭제류 카드는 삭제 동사("삭제·지워·없애")가 든 말일 때만
+    assert service.runs_now([card], "탄이 공동양육자 두부아빠 해제해줘", True) is False
 
 
 def test_drop_card를_고르면_카드를_버려야_한다(client, java):
