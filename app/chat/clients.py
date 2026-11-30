@@ -257,6 +257,9 @@ SERVICE_SCOPE = (
 )
 
 
+# 끊은 범위 판정의 사용량 실패 이유(⑦, 2026-11-30) : SYSC0023 시간초과와 구분
+SCOPE_CANCELLED = "cancelled"
+
 # 바로 답 범위 판정 (2026-11-29 ③) : 도구 없이 글로 답한 턴만 한 번 더 묻는다
 # ② 뒤에도 상담형 범위 밖 질문(T192)을 글로 거절해 폴백 칩·연속 실패 카운트가 안 붙음(실측)
 SCOPE_SYSTEM = (
@@ -1058,6 +1061,11 @@ class AnthropicToolAgent:
                 output_config={"effort": LLM_EFFORT},
                 output_format=ScopeOutput,
             )
+        except asyncio.CancelledError:
+            # 고르기와 함께 띄웠다 끊은 판정(④, 2026-11-30 ⑦) : 응답이 없어 토큰 없이 실패로 셈
+            self.usage.record(failed(ExternalApi.CLASSIFY, started, SCOPE_CANCELLED))
+            logger.info("LLM 범위 판정 취소 (%.0fms)", (time.monotonic() - started) * 1000)
+            raise
         except (anthropic.APIError, httpx2.HTTPError) as error:
             self.usage.record(errored(ExternalApi.CLASSIFY, started, error))
             _log_failure("범위 판정", started, _stream_failure(error))

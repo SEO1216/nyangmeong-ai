@@ -239,3 +239,68 @@ def test_도구_system은_회원에게_쓰는_글을_한국어로_쓰게_해야_
 def test_판정_system은_확실하지_않으면_범위_안으로_두게_해야_한다():
     assert "확실하지 않으면 범위 안(in_scope true)" in clients.SCOPE_SYSTEM
     assert "연애 고민·사람 관계" in clients.SCOPE_SYSTEM
+
+
+class _ParseForever:
+    """판정 요청이 끝나지 않는 가짜 messages : 취소될 때까지 기다림"""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def parse(self, **kwargs):
+        self.started.set()
+        await asyncio.Event().wait()
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.messages = _ParseForever()
+
+
+class _Usage:
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    def record(self, call) -> None:
+        self.calls.append(call)
+
+
+def _cancel_scope() -> tuple[_Usage, bool]:
+    usage = _Usage()
+    client = _Client()
+    agent = clients.AnthropicToolAgent(client, "model", usage=usage)
+
+    async def run() -> bool:
+        task = asyncio.create_task(agent.scope([{"role": "user", "content": "강아지 이름"}]))
+        await client.messages.started.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        return task.cancelled()
+
+    return usage, asyncio.run(run())
+
+
+def test_끊은_범위_판정은_토큰_없는_AI_분류_실패_cancelled로_통지해야_한다():
+    # Act
+    usage, cancelled = _cancel_scope()
+
+    # Assert
+    assert cancelled is True
+    assert len(usage.calls) == 1
+    body = usage.calls[0].body()
+    assert body["extlApiSeCd"] == "SYSC0024"
+    assert body["callRsltCd"] == "SYSC0022"
+    assert body["failRsn"] == "cancelled"
+    assert "inptTknCnt" not in body and "otptTknCnt" not in body
+
+
+def test_끊은_범위_판정은_취소_로그를_한_줄_남겨야_한다(caplog):
+    # Act
+    with caplog.at_level("INFO", logger=clients.__name__):
+        _cancel_scope()
+
+    # Assert
+    lines = [r for r in caplog.records if "LLM 범위 판정 취소" in r.getMessage()]
+    assert len(lines) == 1
+    assert lines[0].levelname == "INFO"
