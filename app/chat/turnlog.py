@@ -161,6 +161,8 @@ CODE_ROUNDS = "code_rounds"
 RUN_NOW = "run_now"
 # 에이전트 루프 : 한 턴 도구 상한(TOOL_LIMIT)에 걸림 (docs/design/agent.md 3절)
 AGENT_LIMIT = "agent_limit"
+# 에이전트 자율성 ① : 새 읽기 결과 없이 같은 도구·같은 인자를 다시 골라 실패 -> 루프 끊음
+AGENT_RETRY_REPEAT = "agent_retry_repeat"
 
 # 재요청 말 : 앞이 "아니", 또는 띄어쓰기를 뺀 글에 이 말
 RETRY_HEAD = "아니"

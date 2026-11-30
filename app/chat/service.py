@@ -29,6 +29,7 @@ from app.chat.clients import (
     TitleGenerator,
     ToolAgent,
     ToolDecision,
+    ToolFailed,
     with_notes,
     with_result,
 )
@@ -1273,7 +1274,10 @@ async def _read_once(
     if any(request is None for request in requests):
         logger.info("READ 도구 필수 칸 없음: %s", entry.name)
         turnlog.tag(turnlog.READ_NO_ARGS)
-        return _ReadOutcome(result=rules.READ_FAILED)
+        first = targets[0].pet_sn if targets[0] is not None else None
+        fields = catalog.read_missing(entry, values, first, seen, pet_sns)
+        text = rules.READ_MISSING_ARGS.format(fields=", ".join(fields) or "일부")
+        return _ReadOutcome(result=ToolFailed(text))
     gate = asyncio.Semaphore(READ_CONCURRENCY)
 
     async def fetch(request: tuple[str, dict]) -> object | None:
@@ -1366,6 +1370,9 @@ async def _read_answer(
     if first.ask is not None:
         yield first.ask
         return
+    if isinstance(first.result, ToolFailed):
+        failed = follow.failure(decision.call, first.result, rules.READ_FAILED)
+        first = replace(first, result=failed)
     follow.reads = 1 + len(extra)
     # 이어 가기면 앞 단계 도구 수(trace.used)부터 : _Follow가 1 + used로 시작
     follow.calls += len(extra)
@@ -1442,6 +1449,8 @@ class _Follow:
         self.calls = 1 + (trace.used if trace is not None else 0)
         # 코드 실행 안 도구 호출 수 : TOOL_LIMIT과 따로 PTC_CALL_LIMIT까지
         self.code_calls = 0
+        # 이어 간 실패(도구·인자·그때 읽은 번호) : 새 결과 없이 같은 실패면 끊음
+        self.failed: set[tuple[str, str, tuple]] = set()
         if trace is not None:
             trace.follow = self
 
@@ -1472,10 +1481,14 @@ class _Follow:
                 logger.info("이미 실행한 쓰기 다시 고름: %s", call.name)
                 turnlog.tag(AGENT_REPEAT)
                 return rules.AGENT_ALREADY_DONE
-            if catalog.missing_target_ids(card, values):
+            missing_ids = catalog.missing_target_ids(card, values)
+            if missing_ids:
                 logger.info("쓰기 도구 대상 번호 없음: %s", call.name)
                 turnlog.tag("target_missing")
-                return _target_missing_note(card)
+                note = _target_missing_note(card)
+                # 그 번호를 이 턴에 읽은 적이 없을 때만 목록부터 읽으라고 덧붙임
+                unread = any(name not in self.seen for name in missing_ids)
+                return self.failure(call, (rules.TARGET_RETRY if unread else "") + note, note)
             unknown = unknown_pets(catalog.said_pet_names(raw), found, self.text)
             if unknown and _uses_pets(card):
                 logger.info("쓰기 도구 반려동물 이름 목록에 없음: %s", call.name)
@@ -1510,10 +1523,24 @@ class _Follow:
         outcome = await _read_once(entry, call, self.pets, self.seen, self.notice_reads, self.rows)
         if outcome.ask is not None:
             return rules.READ_FAILED
+        if isinstance(outcome.result, ToolFailed):
+            return self.failure(call, outcome.result, rules.READ_FAILED)
         if self.read.trace is not None:
             self.read.trace.note(call.name, outcome.result)
         # READ 뒤에도 쓰기 카드는 한 번 고를 수 있게 (2단계 ②, 목록 두 번 → 수정 카드)
         return ReadMore(outcome.result)
+
+    def failure(self, call: tools.ToolCall, retry: str, stop: str) -> str:
+        """이어 갈 실패 글(ToolFailed) : 새 읽기 결과 없이 같은 도구·인자 실패면 끊는 글(stop)"""
+        raw = json.dumps(call.raw or {}, ensure_ascii=False, sort_keys=True, default=str)
+        seen = tuple(sorted((key, tuple(sorted(ids))) for key, ids in self.seen.items()))
+        key = (call.name, raw, seen)
+        if key in self.failed:
+            logger.info("같은 도구 실패 반복: %s", call.name)
+            turnlog.tag(turnlog.AGENT_RETRY_REPEAT)
+            return stop
+        self.failed.add(key)
+        return ToolFailed(retry)
 
     def runs_now(self) -> bool:
         # 돌려받은 카드가 없는 턴의 명령형 문장이고 카드에 빈 칸이 없음 (_search_answer와 같은 판정)
