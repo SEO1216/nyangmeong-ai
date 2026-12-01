@@ -992,7 +992,7 @@ class AnthropicToolAgent:
             [*messages, *decision.history],
             decision.content,
             decision.call,
-            result,
+            no_card_word(result) if _is_read(decision.call) else result,
             dict(decision.results),
         )
         if follow is None:
@@ -1210,6 +1210,18 @@ def with_result(
         {"role": "assistant", "content": list(content)},
         {"role": "user", "content": results_},
     ]
+
+
+def _is_read(call: tools.ToolCall | None) -> bool:
+    return call is not None and tools.read_entry(call.name) is not None
+
+
+def no_card_word(result: str) -> str:
+    # 읽기만 하고 글로 답하는 길(카드 0개)에도 "카드" 말이 나옴(방 1696) : 성공한 결과 끝에 규칙
+    # ToolFailed 같은 하위 형식은 is_error 표시가 있어 그대로 둠
+    if type(result) is str and result:
+        return f"{result}\n\n({rules.READ_NO_CARD_WORD})"
+    return result
 
 
 def _tool_result(block_id: str, text: str) -> dict:
