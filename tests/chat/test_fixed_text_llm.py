@@ -69,7 +69,7 @@ def test_취소_말의_글은_안내_지시로_LLM이_다시_써야_한다(clien
     ("reply", "kept"),
     [
         ("이 기록을 지우시려면 '삭제해 줘'라고 말씀해 주세요.", True),
-        # 따옴표 확인 말이 빠짐 : 고정 글
+        # 따옴표 확인 말이 빠짐 : 다시 쓰기 1회 뒤에도 빠지면 카드 요약 줄만(2026-11-30)
         ("지우시려면 다시 말해 주세요.", False),
     ],
 )
@@ -80,7 +80,12 @@ def test_삭제_카드의_응에_다시_묻는_글은_확인_말을_지켜야_�
     done = done_of(send(client, room, "응", DELETE))
 
     assert done["execute"] is False
-    assert done["message"]["cnvrsCn"] == (reply if kept else ACTION_DELETE_CONFIRM)
+    text = done["message"]["cnvrsCn"]
+    if kept:
+        assert text == reply
+    else:
+        assert text.startswith("초코 건강 일지 삭제 — ")
+        assert ACTION_DELETE_CONFIRM not in text
 
 
 def test_대상을_못_찾은_안내도_LLM_글이어야_한다(client, java):
@@ -100,7 +105,7 @@ def test_대상을_못_찾은_안내도_LLM_글이어야_한다(client, java):
     assert agent.card_notes == [CARD_GUIDE_NOTE]
 
 
-def test_분석_카드_글이_줄_항목을_고치면_고정_글이어야_한다(client, java):
+def test_분석_카드_글이_줄_항목을_고치면_머리_줄과_줄_항목만이어야_한다(client, java):
     use_checker(client, FakeChecker())
     reply = (
         "- 초코 44,000원, 약 1건\n처방약 1건은 건강 일지에 넣어 주세요. 검진 종류를 알려 주세요."
@@ -111,8 +116,8 @@ def test_분석_카드_글이_줄_항목을_고치면_고정_글이어야_한다
     res = post_receipt(client, room, receipt_body())
 
     text = res.json()["data"]["messages"][-1]["cnvrsCn"]
-    assert "\n- 초코 · 44,000원 · 약 1건\n" in text
-    assert "처방약 1건은 건강 일지에서 직접 입력해 주세요." in text
+    assert text.endswith("\n- 초코 · 44,000원 · 약 1건")
+    assert "처방약 1건은 건강 일지에서 직접 입력해 주세요." not in text
 
 
 def test_삭제가_아닌_확인_카드_글은_따옴표_확인_말_없이_묻는_지시여야_한다(client, java):

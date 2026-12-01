@@ -186,8 +186,10 @@ class FakeToolAgent:
         scope_message: str | None = None,
         scope_fail: bool = False,
         scope_delay: float = 0,
-        card_reply: str | None = None,
+        scope_unclear: bool = False,
+        card_reply: str | list[str | None] | None = None,
         card_delay: float = 0,
+        card_echo: bool = True,
     ) -> None:
         self.tool = tool
         self.raw = raw or {}
@@ -206,9 +208,14 @@ class FakeToolAgent:
         self.scope_message = scope_message
         self.scope_fail = scope_fail
         self.scope_delay = scope_delay
+        # 뜻 모를 입력(SCR-AIM-005) : scope_unclear면 unclear 판정
+        self.scope_unclear = scope_unclear
         self.scopes: list[list[dict]] = []
-        # 쓰기 카드 글(⑤) : 기본 None(고정 글). 받은 (초안, 카드, 바로 실행) 기록
+        # 쓰기 카드 글(⑤) : card_reply가 없으면 초안을 그대로 돌려줌(card_echo).
+        # 받은 (초안, 카드, 바로 실행) 기록. 목록이면 부를 때마다 차례로(다시 쓰기, 2026-11-30).
+        # card_echo=False면 장애(None)
         self.card_reply = card_reply
+        self.card_echo = card_echo
         self.card_delay = card_delay
         self.card_texts: list[tuple[str, list[dict], bool]] = []
         # 받은 지시(note) : None이면 카드 글 기본 지시 (추가-2)
@@ -252,6 +259,8 @@ class FakeToolAgent:
             await asyncio.sleep(self.scope_delay)
         if self.scope_fail:
             return None
+        if self.scope_unclear:
+            return ScopeVerdict(False, self.scope_message, unclear=True)
         if self.scope_out:
             return ScopeVerdict(False, self.scope_message)
         return ScopeVerdict(True)
@@ -268,6 +277,10 @@ class FakeToolAgent:
         self.card_notes.append(note)
         if self.card_delay:
             await asyncio.sleep(self.card_delay)
+        if isinstance(self.card_reply, list):
+            return self.card_reply.pop(0) if self.card_reply else None
+        if self.card_reply is None and self.card_echo:
+            return draft
         return self.card_reply
 
     async def resume(

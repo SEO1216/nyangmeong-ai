@@ -18,7 +18,11 @@ from app.chat import agentstate, catalog, rules, tools, turnlog
 from app.chat.clients import (
     CARD_ANALYSIS_NOTE,
     CARD_ASK_FREE_NOTE,
+    CARD_ASK_MISSING_NOTE,
+    CARD_ASK_NOTE,
     CARD_GUIDE_NOTE,
+    CARD_RETRY_NOTE,
+    CARD_RUN_NOTE,
     PTC_CALL_LIMIT,
     TOOL_LIMIT,
     AnswerError,
@@ -94,6 +98,7 @@ from app.chat.schemas import (
     StreamError,
 )
 from app.core.backend import BackendError, external_error, failure_reason
+from app.core.config import get_settings
 from app.core.image import validate_upload
 from app.core.pdf import is_pdf_name, validate_pdf
 from app.core.response import AppError
@@ -476,8 +481,11 @@ class Judged:
     notice_reads: set[str] | None = None
     # SEARCH(READ) : 결과 뒤 고른 이동·사용법 도구의 바로가기, 답변 스트림이 채움. 앞이 우선
     follow_shortcuts: list[Intent] | None = None
-    # ACTION : 이어 고른 쓰기 도구의 (도구, 검증한 input). 첫 카드는 tool·action (여러 명령 ②)
-    more: tuple[tuple[str, dict, tuple[str, ...]], ...] = ()
+    # ACTION : 이어 고른 쓰기 도구의 (도구, 검증한 input, 비운 칸, 그 호출의 pet_name 이름들).
+    # 첫 카드는 tool·action·pet_names (여러 명령 ②, 반려동물마다 다른 값 2026-12-01)
+    more: tuple[tuple[str, dict, tuple[str, ...], tuple[str, ...]], ...] = ()
+    # ACTION : 첫 카드 호출의 pet_name 이름들. pet_names는 이어 고른 호출의 이름까지 모은 것
+    first_pets: tuple[str, ...] = ()
     # ACTION 고치기 : 돌려받은 같은 도구 카드가 여럿(반려동물별로 나눈 카드)일 때
     # 그 카드마다 (목록 번호, 검증한 input, 비운 칸). 어느 카드를 고칠지는 _action_reply가 정함
     per_prior: tuple[tuple[int, dict, tuple[str, ...]], ...] = ()
@@ -616,10 +624,13 @@ async def _chain_cards(
     # 이어 고르기 전체가 첫 글자 제한 안
     picked = [judged.tool]
     # 고른 카드 (도구, input) : 같은 도구를 값만 달리 다시 고를 때 비교 (에이전트 ④)
-    chosen: list[dict] = [{"tool": judged.tool, "input": judged.action or {}}]
+    # pets : 그 호출의 pet_name 이름들(반려동물마다 따로 부른 같은 도구, 2026-12-01)
+    chosen: list[dict] = [
+        {"tool": judged.tool, "input": judged.action or {}, "pets": judged.pet_names}
+    ]
     names = list(judged.pet_names)
     run_now, last = judged.said.run_now, judged.said
-    more: list[tuple[str, dict, tuple[str, ...]]] = []
+    more: list[tuple[str, dict, tuple[str, ...], tuple[str, ...]]] = []
     messages = context
     current = decision
     calls = list(decision.all_calls()[1:])
@@ -637,11 +648,13 @@ async def _chain_cards(
                         stop = True
                         break
                     picked.append(call.name)
-                    chosen.append({"tool": call.name, "input": nxt.action or {}})
+                    chosen.append(
+                        {"tool": call.name, "input": nxt.action or {}, "pets": nxt.pet_names}
+                    )
                     names.extend(nxt.pet_names)
                     run_now, last = run_now and call.said.run_now, call.said
                     used.append(call.use_id)
-                    more.append((call.name, nxt.action or {}, nxt.rejected))
+                    more.append((call.name, nxt.action or {}, nxt.rejected, nxt.pet_names))
                 if stop or len(picked) >= ACTION_MAX_CARDS or not rules.chains_more(text):
                     break
                 messages = with_result(
@@ -665,7 +678,13 @@ async def _chain_cards(
     if more:
         logger.info("한 메시지 쓰기 카드 %d장: %s", len(picked), ", ".join(picked))
     said = tools.Said(run_now, last.then_more)
-    return replace(judged, more=tuple(more), pet_names=tuple(dict.fromkeys(names)), said=said)
+    return replace(
+        judged,
+        more=tuple(more),
+        pet_names=tuple(dict.fromkeys(names)),
+        first_pets=judged.pet_names,
+        said=said,
+    )
 
 
 def _chained_card(
@@ -680,22 +699,38 @@ def _chained_card(
     # 이어 고른(또는 같은 응답의) 쓰기 도구 -> 카드 판정
     # 쓰기 아님·대상 번호 없음이면 None
     # 같은 도구는 새 명령(돌려받은 카드 없음)이고 쓰기 동사 수가 남았고 값이 다를 때만 (에이전트 ④)
+    # 반려동물마다 따로 부른 같은 도구(2026-12-01) : pet_name이 앞서 고른 같은 도구 호출들과
+    # 겹치지 않는 아이면 쓰기 동사 수·같은 값과 상관없이 받음("누리 4.5 코코 5.6 기록해 줘")
     card = tools.card_entry(call.name)
     if call.args is None or card is None:
         logger.info("이어 고른 도구 쓰기 아님: %s", call.name)
         return None
     again = call.name in picked
-    if again and (priors or len(picked) >= rules.write_count(text)):
+    per_pet = again and _other_pet(chosen, call)
+    if again and (priors or (not per_pet and len(picked) >= rules.write_count(text))):
         logger.info("같은 쓰기 도구 두 번 버림: %s", call.name)
         return None
     nxt = _card_judged(text, call, card, today, None, now, priors)
     if nxt.intent.kind is not IntentKind.ACTION:
         logger.info("이어 고른 쓰기 도구 대상 번호 없음: %s", call.name)
         return None
+    if per_pet:
+        logger.info("반려동물마다 부른 같은 쓰기 도구: %s", call.name)
+        return nxt
     if again and _repeats(chosen, call.name, nxt.action or {}):
         logger.info("같은 쓰기 도구 같은 값 버림: %s", call.name)
         return None
     return nxt
+
+
+def _other_pet(chosen: Sequence[dict], call: tools.ToolCall) -> bool:
+    """이 호출의 pet_name이 앞서 고른 같은 도구 호출들의 이름과 겹치지 않는 다른 아이인지
+    앞 호출이 이름 없이 불렸으면(그 카드가 문장의 아이 모두를 맡음) 거짓"""
+    own = {name for name in catalog.said_pet_names(call.raw or {})}
+    if not own:
+        return False
+    before = [set(item.get("pets") or ()) for item in chosen if item.get("tool") == call.name]
+    return all(names and names.isdisjoint(own) for names in before)
 
 
 def _cancel(task: "asyncio.Task | None") -> None:
@@ -723,6 +758,11 @@ async def _scope_out(
         return None
     if verdict is None or verdict.in_scope:
         return None
+    if verdict.unclear:
+        # 뜻 모를 입력 (2026-11-30 SCR-AIM-005) : 범위 밖 안내가 아닌 매칭 실패 폴백(다시 입력)
+        logger.info("범위 판정: 바로 답을 뜻 모를 입력으로 바꿈")
+        await _drop_text(stream)
+        return Judged(Intent(kind=IntentKind.FALLBACK), message=verdict.message)
     logger.info("범위 판정: 바로 답을 범위 밖으로 바꿈")
     await _drop_text(stream)
     return Judged(Intent(kind=IntentKind.FALLBACK), out_of_scope=True, message=verdict.message)
@@ -2126,6 +2166,9 @@ async def _run_turn(
     except ClassifyError:
         # 분류 LLM 장애는 폴백이 아닌 일시 오류 (2026-10-29 결정), 원인 로그는 분류기에서 기록
         emit(("error", StreamError(code="EXTERNAL_API_ERROR", message=ANSWER_ERROR_MESSAGE)))
+    except CardTextError:
+        # 카드 없는 안내 글을 LLM이 끝내 못 씀 : 고정 글 대신 일시 오류 (2026-11-30 사람)
+        emit(("error", StreamError(code="EXTERNAL_API_ERROR", message=ANSWER_ERROR_MESSAGE)))
     except Exception:
         logger.exception("대화 응답 처리 실패")
         record.tag(turnlog.EXCEPTION)
@@ -3451,11 +3494,14 @@ async def _action_reply(
     entry = tools.card_entry(judged.tool)
     if entry is None:
         raise AppError("INVALID_REQUEST", 400, "모르는 도구입니다.")
+    first_pets = judged.first_pets if judged.more else judged.pet_names
     picked = [(entry, judged.action or {}, judged.rejected)]
-    for tool, values, rejected in judged.more:
+    said_pets = [first_pets]
+    for tool, values, rejected, pet_names in judged.more:
         more = tools.card_entry(tool)
         if more is not None:
             picked.append((more, values, rejected))
+            said_pets.append(pet_names)
     priors = turn.priors()
     # 고치기(여러 명령 ②) : 고른 도구가 모두 돌려받은 목록 안이면 나머지 카드는 그대로
     prior_tools = [draft.tool for draft in priors]
@@ -3468,17 +3514,19 @@ async def _action_reply(
     if keep:
         return _kept_cards(picked, judged, priors, pets, named, turn.pet_sn)
     # 두 마리 이상 이름 : 새 등록 카드를 이름마다 한 장씩 (2026-11-23). 넘치면 나누지 않음
-    groups = [_pet_groups(item, named) for item, *_ in picked]
+    # 호출마다 그 pet_name의 아이만 (2026-12-01) : 반려동물마다 따로 부른 카드는 다시 나누지 않음
+    owns = [_own_pets(named, names) for names in said_pets]
+    groups = [_pet_groups(item, own) for (item, *_), own in zip(picked, owns, strict=True)]
     if sum(len(group) or 1 for group in groups) > ACTION_MAX_CARDS:
         groups = [[] for _ in picked]
     cards: list[ActionCard] = []
-    for (item, values, rejected), group in zip(picked, groups, strict=True):
+    for (item, values, rejected), group, own in zip(picked, groups, owns, strict=True):
         prior = next((draft for draft in priors if draft.tool == item.name), None)
         if prior is None:
             values = _carry_lesion(item, values, priors)
         draft_pet = prior.values.get(catalog.PET_SN) if prior is not None else None
         target = prior.target_text if prior is not None else None
-        for pets_of in group or [named]:
+        for pets_of in group or [own]:
             cards.append(
                 action_card(item, values, pets, pets_of, draft_pet, turn.pet_sn, rejected, target)
             )
@@ -3505,6 +3553,14 @@ def _carry_lesion(entry: "catalog.CatalogEntry", values: dict, priors: list[Acti
         if name in entry.params and carried.get(name) is None and value not in (None, ""):
             carried[name] = value
     return carried
+
+
+def _own_pets(named: list[PetInfo], names: Sequence[str]) -> list[PetInfo]:
+    """문장 속 이름에 걸린 아이 중 이 호출의 pet_name에 든 아이(2026-12-01)
+    pet_name이 없거나 문장의 아이와 하나도 안 겹치면 문장의 아이 그대로"""
+    said = {re.sub(r"\s+", "", name) for name in names}
+    own = [pet for pet in named if pet.pet_nm in said]
+    return own or named
 
 
 def _pet_groups(entry: "catalog.CatalogEntry", named: list[PetInfo]) -> list[list[PetInfo]]:
@@ -3785,13 +3841,7 @@ def action_ask_message(card: ActionCard | list[ActionCard], said: str = "") -> s
     - 카드가 둘 이상이면 번호 붙은 요약 줄, 빈 칸은 카드 번호로 (여러 명령 ②)
     - said : 회원이 이 턴에 한 말(반올림 알림용)"""
     cards = card if isinstance(card, list) else [card]
-    if len(cards) == 1:
-        summary = action_summary(cards[0])
-    else:
-        summary = "\n".join(
-            ACTION_ASK_LINE.format(no=no, summary=action_summary(item))
-            for no, item in enumerate(cards, start=1)
-        )
+    summary = "\n".join(_summary_lines(cards))
     # 2026-11-30 추가-1 : "이렇게 할까요?" 첫 줄 없이 요약 줄부터
     lines = [summary]
     lines += _rounded_lines(cards, said)
@@ -3799,6 +3849,16 @@ def action_ask_message(card: ActionCard | list[ActionCard], said: str = "") -> s
     missing = _missing_lines(cards)
     lines.extend(missing or [_confirm_line(cards)])
     return "\n".join(lines)
+
+
+def _summary_lines(cards: Sequence[ActionCard]) -> list[str]:
+    # 카드 요약 줄 : 카드 하나면 요약, 여럿이면 번호 붙은 요약 줄 (여러 명령 ②)
+    if len(cards) == 1:
+        return [action_summary(cards[0])]
+    return [
+        ACTION_ASK_LINE.format(no=no, summary=action_summary(item))
+        for no, item in enumerate(cards, start=1)
+    ]
 
 
 def _confirm_line(cards: Sequence[ActionCard]) -> str:
@@ -4034,6 +4094,8 @@ def runs_now(cards: Sequence[ActionCard], text: str, run_now: bool) -> bool:
 # 쓰기 카드 글 대조(⑤) : 초안의 숫자 덩어리("3", "4.5", "15:00", "2026-11-30")와 따옴표 확인 말
 _CARD_NUMBERS = re.compile(r"\d+(?:[.,:\-/]\d+)*")
 _CARD_QUOTED = re.compile(r"'([^']+)'")
+# 초안에 없는 영어 낱말(메타 글·칸의 영어 이름), 단위(kg·ml)처럼 짧은 것은 뺌
+_CARD_ENGLISH = re.compile(r"[A-Za-z]{3,}")
 # 확인 카드 글의 옛 틀 문장 "이렇게 할까요?"·"이렇게 등록할까요?" (2026-11-30 추가-1)
 _CARD_FRAME = re.compile(r"이렇게\w*할까요")
 # 바로 실행 글의 끝난 일 말(검증 1회차 실측 "체중 기록을 남겼어요"·"기록을 완료했어요")
@@ -4052,23 +4114,29 @@ async def analysis_text(
 ) -> str:
     """영수증·가계부·검사결과지·피부·눈 분석 카드 글 (2026-11-30 추가-1)
     - head(요약 머리 줄 등 사실 줄)는 그대로, body(항목 줄·안내·확인 말)는 LLM이 다시 쓴 글
-    - 카드 없음·도구 LLM 없음이면 LLM을 부르지 않음. 빈 글·장애·시간 초과·값 대조 실패면 고정 글"""
-    fixed = "\n".join([*head, *body])
+    - 카드 없음·도구 LLM 없음이면 LLM을 부르지 않음
+    - 다시 쓰기도 실패하면 머리 줄과 줄 항목("- ")만, 고정 안내 문장 없이 (2026-11-30)"""
     if card is None or agent is None or not body:
-        return fixed
+        return "\n".join([*head, *body])
     context = [{"role": "assistant", "content": "\n".join(head)}]
-    draft = "\n".join(body)
-    text = await card_message(
-        agent, context, draft, [card], False, ANALYSIS_TEXT_SEC, note=CARD_ANALYSIS_NOTE
-    )
-    if text == draft:
-        return fixed
     # 추가-2 D : 줄 항목("- 초코 · 44,000원 · 약 1건")은 글자 그대로여야 함
     items = [line for line in body if line.startswith("- ")]
-    if any(line not in text.splitlines() for line in items):
-        logger.info("분석 카드 글: 줄 항목 바뀜, 고정 글")
-        return fixed
-    return "\n".join([*head, text])
+    text = await card_message(
+        agent,
+        context,
+        "\n".join(body),
+        [card],
+        False,
+        ANALYSIS_TEXT_SEC,
+        note=CARD_ANALYSIS_NOTE,
+        facts=items,
+        lines=items,
+    )
+    return "\n".join([*head, text] if text else head)
+
+
+class CardTextError(Exception):
+    """카드 없는 안내 글을 LLM이 끝내 못 씀 : 고정 글 대신 일시 오류 (2026-11-30)"""
 
 
 async def card_message(
@@ -4079,11 +4147,16 @@ async def card_message(
     run: bool,
     limit_sec: float,
     note: str | None = None,
+    facts: list[str] | None = None,
+    lines: Sequence[str] = (),
 ) -> str:
     """쓰기 카드 글 (2026-11-29 ⑤) : 고정 글(draft)을 초안으로 LLM이 다시 쓴 글
     - note : 초안 뒤 지시(안내 글·분석 카드 글, 2026-11-30 추가-2). 없으면 카드 글 기본 지시
-    - 빈 글·장애·시간 초과·값 대조 실패면 고정 글. 턴 기록 태그는 고정 초안 기준
-    - run : 바로 실행 글(확인 말 없음), 아니면 확인 카드 글"""
+    - run : 바로 실행 글(확인 말 없음), 아니면 확인 카드 글
+    - lines : 글자 그대로 남아야 하는 줄(분석 카드 줄 항목)
+    - 고정 글은 보이지 않음 (2026-11-30 사람) : 빈 글·값 대조 실패면 이유를 붙여 한 번 더 쓰게 함.
+      그래도 실패·시간 초과면 사실 줄만(facts, 없으면 카드 요약 줄), 카드가 없으면 CardTextError
+    - 턴 기록 태그는 고정 초안 기준"""
     for tag in turnlog.text_tags(draft):
         turnlog.tag(tag)
     write = getattr(agent, "card_text", None)
@@ -4092,50 +4165,104 @@ async def card_message(
     shown = [card.model_dump(mode="json", by_alias=True, exclude_none=True) for card in cards]
     if note is None and not run and cards and not any(is_delete(card) for card in cards):
         # 추가-3 : 삭제가 아닌 확인 카드 글은 따옴표 확인 말 없이 자연스럽게 묻게
-        note = CARD_ASK_FREE_NOTE
-    try:
-        async with asyncio.timeout(limit_sec):
-            if note is None:
-                text = await write(context, draft, shown, run)
-            else:
-                text = await write(context, draft, shown, run, note=note)
-    except TimeoutError:
-        logger.info("카드 글: 시간 초과, 고정 글")
-        return draft
-    if not text:
-        logger.info("카드 글: LLM 글 없음, 고정 글")
-        return draft
-    if not _card_text_keeps(draft, text.strip(), cards, run):
-        logger.info("카드 글: 값 대조 실패, 고정 글")
-        return draft
-    return text.strip()
+        # 빈 칸이 있으면 확인 대신 빈 칸을 묻게 (2026-11-30 ⑨)
+        note = CARD_ASK_MISSING_NOTE if _missing_lines(cards) else CARD_ASK_FREE_NOTE
+    # 설정 한도(CARD_TEXT_TIMEOUT_SEC)와 받은 한도 중 작은 것
+    limit_sec = min(limit_sec, get_settings().card_text_timeout_sec)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + limit_sec
+    problem: str | None = None
+    for _ in range(2):
+        asked = note
+        if problem is not None:
+            base = note or (CARD_RUN_NOTE if run else CARD_ASK_NOTE)
+            asked = base + "\n" + CARD_RETRY_NOTE.format(problem=problem)
+        try:
+            async with asyncio.timeout(max(deadline - loop.time(), 0)):
+                if asked is None:
+                    text = await write(context, draft, shown, run)
+                else:
+                    text = await write(context, draft, shown, run, note=asked)
+        except TimeoutError:
+            logger.info("카드 글: 시간 초과")
+            break
+        text = (text or "").strip()
+        problem = _card_text_problem(draft, text, cards, run, lines=lines)
+        if problem is None:
+            return text
+        logger.info("카드 글: 다시 쓸 글 (%s)", problem)
+    return _card_facts(cards, facts)
+
+
+def _card_facts(cards: list[ActionCard], facts: list[str] | None) -> str:
+    # LLM 글을 끝내 못 받은 글 : 사실 줄만(고정 안내 문장 없이). 카드 없는 안내 글은 일시 오류
+    if facts is not None:
+        logger.info("카드 글: 사실 줄만 %d줄", len(facts))
+        return "\n".join(facts)
+    if not cards:
+        raise CardTextError("카드 없는 안내 글을 쓰지 못함")
+    logger.info("카드 글: 카드 요약 줄만")
+    return "\n".join(_summary_lines(cards))
 
 
 def _card_text_keeps(
     draft: str, text: str, cards: list[ActionCard], run: bool, quotes: bool = False
 ) -> bool:
+    return _card_text_problem(draft, text, cards, run, quotes) is None
+
+
+def _card_text_problem(
+    draft: str,
+    text: str,
+    cards: list[ActionCard],
+    run: bool,
+    quotes: bool = False,
+    lines: Sequence[str] = (),
+) -> str | None:
+    # 다시 쓴 글이 틀린 이유(LLM에 그대로 알림), 맞으면 None
     # 초안의 숫자·확인 말·빈 칸 이름이 다시 쓴 글에 모두 있어야 함 (글과 카드 값이 맞게)
     # 띄어쓰기는 무시("검진유형"·"검진 유형")
     # 바로 실행 글은 아직 실행 전 : "기록했어요"·"완료했어요"처럼 끝난 일로 쓴 글을 막음
+    if not text:
+        return "글이 비어 있었다"
     flat = "".join(text.split())
-    if not all(_has_number(flat, number) for number in _CARD_NUMBERS.findall(draft)):
-        return False
+    lost = [n for n in _CARD_NUMBERS.findall(draft) if not _has_number(flat, n)]
+    if lost:
+        return f"초안의 값 {', '.join(dict.fromkeys(lost))}을 빠뜨렸다"
     # 2026-11-30 추가-3 : 초안에 없는 "카드"라는 말(회원은 모름)
     if "카드" in flat and "카드" not in draft:
-        return False
+        return "'카드'라는 말을 썼다"
+    # 검증 1회차 실측 : 다시 쓴 글에 "Oops, I must not …" 같은 영어 메타 글, 칸의 영어 이름
+    english = [w for w in _CARD_ENGLISH.findall(text) if w not in draft]
+    if english:
+        return f"초안에 없는 영어 '{english[0]}'을 썼다"
+    kept = text.splitlines()
+    changed = [line for line in lines if line not in kept]
+    if changed:
+        return f"글자 그대로 둘 줄 '{changed[0]}'을 고쳤다"
     if run:
-        return _CARD_DONE.search(flat) is None
+        if _CARD_DONE.search(flat) is not None:
+            return "아직 실행 전인데 이미 끝난 일로 썼다"
+        return None
     if _CARD_FRAME.search(flat):
-        return False
+        return "'이렇게 할까요?' 같은 틀 문장을 썼다"
     # 추가-3(2026-11-30) : 따옴표 확인 말은 삭제 카드만 그대로("응"만으로 지우지 않으므로).
     # 그 밖의 카드는 확인을 LLM(run_card)이 판단하므로 "이대로 등록할까요?"처럼 자유롭게
     # quotes : READ 뒤 흘린 답 대조(_read_card_extra)는 늘 따옴표 확인 말까지
     deleting = quotes or any(is_delete(card) for card in cards)
     quoted = _CARD_QUOTED.findall(draft) if deleting else []
-    if any("".join(word.split()) not in flat for word in quoted):
-        return False
-    names = (_core_name(name) for card in cards for name in _missing_names(card))
-    return all("".join(name.split()) in flat for name in names)
+    for word in quoted:
+        if "".join(word.split()) not in flat:
+            return f"확인 말 '{word}'을 빠뜨렸다"
+    # 빈 칸 이름은 초안에 든 것만(같은 이름 반려동물 되물음처럼 이름 없이 묻는 초안)
+    plain = "".join(draft.split())
+    for card in cards:
+        for name in _missing_names(card):
+            core = _core_name(name)
+            word = "".join(core.split())
+            if word in plain and word not in flat:
+                return f"빈 칸 이름 '{core}'을 빠뜨렸다(이 이름을 글자 그대로 넣는다)"
+    return None
 
 
 def _has_number(flat: str, token: str) -> bool:
@@ -4167,13 +4294,7 @@ def _core_name(name: str) -> str:
 
 def action_run_message(cards: list[ActionCard], said: str = "") -> str:
     """바로 실행 턴의 저장 글 : 요약(여럿이면 번호 줄) + 반올림 안내 + 실행 지시 글"""
-    if len(cards) == 1:
-        lines = [action_summary(cards[0])]
-    else:
-        lines = [
-            ACTION_ASK_LINE.format(no=no, summary=action_summary(item))
-            for no, item in enumerate(cards, start=1)
-        ]
+    lines = _summary_lines(cards)
     lines += _rounded_lines(cards, said)
     lines.append(_execute_line(cards))
     return "\n".join(lines)
