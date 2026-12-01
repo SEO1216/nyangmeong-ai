@@ -35,6 +35,7 @@ from app.chat.clients import (
     ReadImage,
     ReadMore,
     RegisterExtractor,
+    RunShown,
     ScopeVerdict,
     TitleGenerator,
     ToolAgent,
@@ -209,7 +210,8 @@ ACTION_RUN_SHOWN = (
     "확인 카드를 만듦. 카드 내용: {summary}. 회원이 바로 하라고 했으므로 이 턴에 실행된다. "
     "확인을 묻지 말고 카드 내용을 짧게 보여 준 뒤 '등록할게요.'로 끝낸다. "
     "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다. "
-    "회원에게 '카드'·'확인 카드'라는 말을 쓰지 않고 '아래 내용'이라고 한다."
+    # 2026-12-01 남은 메모 2 ③ : 바로 실행 글에 "아래 내용을 확인해 주세요"(방 1904·1908)
+    "회원에게 '카드'·'확인 카드'라는 말과 '아래 내용을 확인해 달라'는 말을 쓰지 않는다."
 )
 # 확인 카드를 모달 대신 채팅으로 확인 (2026-11-13) : 카드 턴의 저장 글과 다음 턴의 확인·취소
 ACTION_ASK_MISSING = "아직 {names} 비어 있어요. 말로 알려 주세요."
@@ -1751,7 +1753,9 @@ class _Follow:
                 logger.info("같은 쓰기 반복, 확인 카드로: %s", call.name)
                 turnlog.tag(WRITE_REPEAT)
                 shown_text = f"{ACTION_SHOWN} {rules.WRITE_REPEAT_SHOWN}"
-            return _worded(shown_text, [shown]).format(summary=action_summary(shown))
+            text = _worded(shown_text, [shown]).format(summary=action_summary(shown))
+            # 남은 메모 2 ③ : 바로 실행 카드 표시 -> 이어 쓴 답 글에서 확인해 달라는 문장을 뺌
+            return RunShown(text) if self.runs_now() else text
         if call.name in (tools.NAVIGATE, tools.SEARCH_GUIDE) and call.args is not None:
             return _follow_screen(call, self.text, self.shortcuts)
         entry = tools.read_entry(call.name)
@@ -4338,6 +4342,9 @@ async def _action_answer(
     if reply == rules.ACTION_CANCEL or not entries:
         drop = ACTION_DROP_MESSAGE.replace(ACTION_VERB_ADD, verb)
         drop = await _worded_answer(agent, context, drop, [], False, CARD_GUIDE_NOTE)
+        # 2026-12-01 남은 메모 2 ① : 말 취소도 버튼 취소와 같은 '취소됨 —' 결과 줄을 남김
+        # (프론트는 dropped만 표시하고 action-result를 부르지 않음 -> 다음 턴 맥락에 취소가 남게)
+        drop = "\n".join([drop, *_dropped_lines(priors)])
         saved = await _save(repo, turn.room_sn, drop, True)
         emit(("done", AnswerDone(message=saved)))
         return
@@ -4364,6 +4371,21 @@ async def _action_answer(
     saved = await _save(repo, turn.room_sn, run, True)
     done = AnswerDone(message=saved, action=cards[0], actions=cards, execute=True)
     emit(("done", done))
+
+
+def _dropped_lines(priors: Sequence[ActionDraft]) -> list[str]:
+    """말로 버린 카드마다 버튼 취소(action-result CANCELED)와 같은 결과 줄"""
+    lines = []
+    for draft in priors:
+        entry = tools.card_entry(draft.tool)
+        if entry is None:
+            continue
+        values = _kept_values(entry, draft.values)
+        # 규칙 밖 값이 섞이면 요약 없이 label만
+        if catalog.invalid_input(entry, values):
+            values = {}
+        lines.append(_result_text(ActionStatus.CANCELED, entry, values, [], (), draft.target_text))
+    return lines
 
 
 # 확인·취소 말 응답 글 (2026-11-30 추가-2 A) : 이 시간이 넘으면 고정 글
@@ -4433,10 +4455,16 @@ _CARD_NUMBERS = re.compile(r"\d+(?:[.,:\-/]\d+)*")
 _CARD_QUOTED = re.compile(r"'([^']+)'")
 # 초안에 없는 영어 낱말(메타 글·칸의 영어 이름), 단위(kg·ml)처럼 짧은 것은 뺌
 _CARD_ENGLISH = re.compile(r"[A-Za-z]{3,}")
-# 확인 카드 글의 옛 틀 문장 "이렇게 할까요?"·"이렇게 등록할까요?" (2026-11-30 추가-1)
-_CARD_FRAME = re.compile(r"이렇게\w*할까요")
+# 확인 카드 글의 틀 물음 "이렇게 할까요?"(2026-11-30 추가-1)·"이대로 등록할까요?"
+# (2026-12-01 남은 메모 2 ②, 사람 "할까요 없애기로 했잖아") : 초안에 든 물음만 그대로
+_CARD_FRAME = re.compile(r"까요(?=[?.!~]|$)")
+_CARD_FRAME_OLD = re.compile(r"이렇게\w*할까요")
+# 확인 카드 글의 하겠다는 말 "기록할게요"(남은 메모 2 ②) : 확인 전이므로 막음(초안에 든 말은 그대로)
+_CARD_PROMISE = re.compile(r"(드릴|할|둘)게요")
 # 바로 실행 글의 끝난 일 말(검증 1회차 실측 "체중 기록을 남겼어요"·"기록을 완료했어요")
 _CARD_DONE = re.compile(r"(기록|등록|저장|수정|삭제|변경|추가|완료)(했|됐|되었)|남겼|바꿨|지웠")
+# 바로 실행 글의 확인해 달라는 말 (2026-12-01 남은 메모 2 ③, 방 1904·1908)
+_CARD_CHECK = re.compile(r"확인해주세요|확인하고|확인부탁")
 # 빈 칸 되물음 글 끝의 대신 하겠다는 말 (2026-12-01 자율성 ③ ⑪ "채워 드릴게요"·"보여 드릴게요")
 _CARD_PROMISE_END = re.compile(r"(드릴|할|둘)게요[.!~]*$")
 
@@ -4582,11 +4610,16 @@ def _card_text_problem(
     if run:
         if _CARD_DONE.search(flat) is not None:
             return "아직 실행 전인데 이미 끝난 일로 썼다"
+        if _CARD_CHECK.search(flat) and not _CARD_CHECK.search("".join(draft.split())):
+            return "바로 실행하는데 내용을 확인해 달라고 썼다"
         return None
-    if _CARD_FRAME.search(flat):
-        return "'이렇게 할까요?' 같은 틀 문장을 썼다"
+    plain_draft = "".join(draft.split())
+    # 카드 없는 안내 글(취소 말 응답·대상 못 찾음 등)은 옛 틀 문장만 막음
+    frame = _CARD_FRAME if cards else _CARD_FRAME_OLD
+    if frame.search(flat) and not frame.search(plain_draft):
+        return "'…할까요?'처럼 묻는 틀 문장을 썼다(물음 없이 맞으면 말로 알려 달라고 끝낸다)"
     # 추가-3(2026-11-30) : 따옴표 확인 말은 삭제 카드만 그대로("응"만으로 지우지 않으므로).
-    # 그 밖의 카드는 확인을 LLM(run_card)이 판단하므로 "이대로 등록할까요?"처럼 자유롭게
+    # 그 밖의 카드는 확인을 LLM(run_card)이 판단하므로 확인 안내는 자유롭게(물음 꼴은 위에서 막음)
     # quotes : READ 뒤 흘린 답 대조(_read_card_extra)는 늘 따옴표 확인 말까지
     deleting = quotes or any(is_delete(card) for card in cards)
     quoted = _CARD_QUOTED.findall(draft) if deleting else []
@@ -4594,15 +4627,16 @@ def _card_text_problem(
         if "".join(word.split()) not in flat:
             return f"확인 말 '{word}'을 빠뜨렸다"
     # 빈 칸 이름은 초안에 든 것만(같은 이름 반려동물 되물음처럼 이름 없이 묻는 초안)
-    plain = "".join(draft.split())
     for card in cards:
         for name in _missing_names(card):
             core = _core_name(name)
             word = "".join(core.split())
-            if word in plain and word not in flat:
+            if word in plain_draft and word not in flat:
                 return f"빈 칸 이름 '{core}'을 빠뜨렸다(이 이름을 글자 그대로 넣는다)"
     if _missing_lines(cards) and _CARD_PROMISE_END.search(flat):
         return "빈 칸 값을 묻지 않고 '…드릴게요'처럼 대신 하겠다는 말로 끝냈다"
+    if cards and _CARD_PROMISE.search(flat) and not _CARD_PROMISE.search(plain_draft):
+        return "아직 확인 전인데 '…할게요'처럼 하겠다고 썼다"
     return None
 
 
@@ -4737,18 +4771,22 @@ def _result_values(request: ActionResultRequest) -> tuple["catalog.CatalogEntry"
     entry = tools.card_entry(request.tool)
     if entry is None:
         raise AppError("INVALID_REQUEST", 400, "모르는 도구입니다.")
-    # 파일 칸 : React가 Java로 보낸 파일은 Python이 받지 않음(input에 와도 버림)
-    values = {
-        name: value
-        for name, value in request.values.items()
-        if value is not None
-        and not (name in entry.params and entry.params[name].type == catalog.FILE)
-    }
+    values = _kept_values(entry, request.values)
     if catalog.invalid_input(entry, values):
         raise AppError("INVALID_REQUEST", 400, "허용되지 않는 값이 있습니다.")
     if request.status is ActionStatus.DONE and catalog.missing(entry, values, files=False):
         raise AppError("INVALID_REQUEST", 400, "확인 카드의 필수 칸이 비어 있습니다.")
     return entry, values
+
+
+def _kept_values(entry: "catalog.CatalogEntry", values: dict) -> dict:
+    # 파일 칸 : React가 Java로 보낸 파일은 Python이 받지 않음(input에 와도 버림)
+    return {
+        name: value
+        for name, value in values.items()
+        if value is not None
+        and not (name in entry.params and entry.params[name].type == catalog.FILE)
+    }
 
 
 def _result_text(

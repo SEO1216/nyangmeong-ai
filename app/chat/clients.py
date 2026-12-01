@@ -300,13 +300,13 @@ CARD_TEXT_SYSTEM = (
     "- 초안에 든 값(날짜·시각·숫자·이름·금액·단위)과 비어 있는 칸 이름은 빼거나 바꾸지 않고 "
     "그대로 쓴다.\n"
     # 2026-11-30 추가-3 : 따옴표 확인 말은 삭제 카드만 강제(확인은 run_card LLM이 판단)
-    "- 삭제 카드의 따옴표 확인 말('삭제해 줘')은 그대로 쓴다. 그 밖의 확인 안내는 "
-    "'이대로 등록할까요?'처럼 앞 대화에 맞게 자연스럽게 물어도 된다.\n"
+    "- 삭제 카드의 따옴표 확인 말('삭제해 줘')은 그대로 쓴다.\n"
     "- 날짜·시각은 초안 표기(예: '11-30(월) 15:00') 그대로 쓰고 '11월 30일'·'3시'로 바꾸지 않는다. "
     "칸 이름은 띄어쓰기까지 초안 그대로 쓴다.\n"
     "- 카드에 없는 값을 지어내지 않고, 이미 실행됐다고 말하지 않는다.\n"
     # 2026-11-30 추가-1 : 고정 틀 첫 줄을 없앰, LLM도 틀 문장으로 시작하지 않게
-    "- '이렇게 할까요?'·'이렇게 등록할까요?' 같은 틀 문장을 쓰지 않는다.\n"
+    # 2026-12-01 남은 메모 2 ② : '이대로 …할까요?'도 같은 틀(초안에 든 물음만 그대로)
+    "- 초안에 없는 '…할까요?'·'…까요?' 물음을 쓰지 않는다.\n"
     # 2026-11-30 추가-3 : 회원은 "카드"를 모름
     "- '카드'·'확인 카드'라는 말을 쓰지 않는다. "
     "화면에 뜬 내용을 가리킬 때는 '아래 내용'이라고 한다.\n"
@@ -322,14 +322,15 @@ CARD_ASK_NOTE = "확인 카드 글이다: 회원의 확인을 기다린다는 �
 # 삭제가 아닌 확인 카드 글 (2026-11-30 추가-3) : 따옴표 확인 말을 옮기지 않고 자연스럽게 묻게
 CARD_ASK_FREE_NOTE = (
     "확인 카드 글이다: 아직 저장 전이고 회원의 확인을 기다린다. "
-    "초안의 \"'…해 줘'라고 말해 주세요\" 문장은 옮기지 말고 '이대로 등록할까요?'처럼 "
-    "앞 대화에 맞게 자연스럽게 묻는다. '…할게요'·'잡아 둘게요'처럼 이미 하겠다고 말하지 않는다."
+    "초안의 \"'…해 줘'라고 말해 주세요\" 문장은 옮기지 말고, '…할까요?'로 묻지 않고 "
+    "아래 내용이 맞으면 말로 알려 달라는 뜻으로 짧게 끝낸다. "
+    "'…할게요'·'잡아 둘게요'처럼 이미 하겠다고 말하지 않는다."
 )
 # 빈 칸이 있는 확인 카드 글 (2026-11-30 ⑨) : 확인을 묻지 않고 빈 칸을 묻게
 CARD_ASK_MISSING_NOTE = (
     "빈 칸이 있는 확인 카드 글이다: 아직 저장 전이고 빈 칸이 있어 저장할 수 없다. "
     "초안의 빈 칸 이름을 그대로 쓰고 그 값을 말로 알려 달라고 묻는다. "
-    "'이대로 등록할까요?'·'맞으면 말해 주세요'처럼 확인을 묻지 않는다. "
+    "'맞으면 말해 주세요'처럼 확인을 묻지 않고 '…할까요?'로도 묻지 않는다. "
     "'…할게요'처럼 이미 하겠다고 말하지 않는다. "
     # 2026-12-01 자율성 ③ ⑪ : 글 끝 "채워 드릴게요"
     "'채워 드릴게요'·'넣어 드릴게요'처럼 대신 하겠다는 말로 끝내지 않고 값을 묻는 말로 끝낸다."
@@ -478,6 +479,8 @@ _CLAIM = re.compile(
     rf"겠습니다|겠어요|게요[.!~]*$|띄[우웁워울]|지웁니다"
     rf"|(진행|삭제|등록|저장|기록|수정|변경|추가|해제|지정)합니다|{_CLAIM_DONE.pattern}"
 )
+# 바로 실행 카드 뒤 이어 쓴 답 글 : 한 일 말 + 확인해 달라는 말 (2026-12-01 남은 메모 2 ③)
+_CLAIM_RUN = re.compile(rf"{_CLAIM_DONE.pattern}|확인해 ?주세요|확인하고|확인 ?부탁")
 # 문장 끝 : 마침표·물음표·느낌표·물결 뒤 공백, 또는 줄바꿈 ("4.2kg"의 점은 끝이 아님)
 _SENTENCE_END = re.compile(r"[.!?~]+\s+|\n+")
 
@@ -493,6 +496,8 @@ class _HeldClaims:
         self.rest = ""
         self.held: list[str] = []
         self.sent = False
+        # 흘린 문장 끝 줄바꿈 : 뒤에 글이 더 올 때만 내보냄(문장을 빼고 끝나면 버림, ④)
+        self.gap = ""
 
     def feed(self, text: str) -> list[str]:
         self.rest += text
@@ -508,21 +513,33 @@ class _HeldClaims:
         if self.held or self.claim.search(sentence.strip()):
             self.held.append(sentence)
             return []
-        if sentence.strip():
-            self.sent = True
-        return [sentence]
+        if not sentence.strip():
+            self.gap += sentence
+            return []
+        self.sent = True
+        body = sentence.rstrip("\n")
+        out, self.gap = self.gap + body, sentence[len(body) :]
+        return [out]
 
     def flush(self, writes: bool) -> list[str]:
         tail = self._sentence(self.rest) if self.rest else []
         self.rest = ""
         held, self.held = self.held, []
+        removed = False
         if writes and self.sent:
             kept = [s for s in held if not self.claim.search(s.strip())]
-            if len(kept) < len(held):
+            removed = len(kept) < len(held)
+            if removed:
                 logger.info("글 뒤 쓰기 도구: 한 일·할 일 말 %d문장 뺌", len(held) - len(kept))
             held = kept
         # 줄 끝 공백만 남으면 버림
-        return tail + ([s for s in held if s.strip()] if writes else held)
+        if writes:
+            held = [s for s in held if s.strip()]
+        gap, self.gap = self.gap, ""
+        if held:
+            return [*tail, gap + held[0], *held[1:]]
+        # 문장을 빼고 끝나면 앞 글 끝 줄바꿈도 버림(목록 뒤 "\n\n"으로 끝나지 않게, ④)
+        return [*tail, gap] if gap and not removed else tail
 
 
 @dataclass(frozen=True)
@@ -547,6 +564,11 @@ class ToolDecision:
         if self.calls:
             return self.calls
         return (self.call,) if self.call is not None else ()
+
+
+class RunShown(str):
+    """바로 실행 카드 표시 결과 글 (2026-12-01 남은 메모 2 ③) : 이어 쓴 답 글에서 확인해 달라는
+    문장도 뺌("아래 내용을 확인해 주세요", 방 1904·1908)"""
 
 
 class ReadMore(str):
@@ -1077,6 +1099,7 @@ class AnthropicToolAgent:
         more: "Callable[[Message], AsyncIterator[str]] | None" = None,
         after: "Callable[[Message], Awaitable[None]] | None" = None,
         wrote: bool = False,
+        ran: bool = False,
     ) -> AsyncIterator[str]:
         # after : 글 뒤 쓰기 도구 호출을 실행(카드만 붙임, 2026-12-01 자율성 ③)
         # wrote : 이 답 글 앞에 쓰기 카드를 만듦 -> 실행 전 한 일 말 문장을 뺌(추가-1)
@@ -1085,8 +1108,9 @@ class AnthropicToolAgent:
         writes: Message | None = None
         # 글 뒤 쓰기가 올 수 있으면 한 일·할 일 말 문장부터 잡아 둠 (2026-12-01 남은 메모 ②)
         held = None
+        # ran : 그 카드가 바로 실행 -> 확인해 달라는 문장도 뺌(2026-12-01 남은 메모 2 ③)
         if wrote:
-            held = _HeldClaims(_CLAIM_DONE)
+            held = _HeldClaims(_CLAIM_RUN if ran else _CLAIM_DONE)
         elif after is not None:
             held = _HeldClaims()
         try:
@@ -1166,6 +1190,8 @@ class AnthropicToolAgent:
         code_rounds = 0
         # 결과 뒤 고른 쓰기(카드) 도구가 있었는지 : 마지막 답 글의 한 일 말을 뺌(추가-1)
         wrote = False
+        # 그 카드가 바로 실행인지(RunShown) : 확인해 달라는 문장도 뺌(남은 메모 2 ③)
+        ran = False
         while round_no < FOLLOW_ROUNDS:
             request = self._request(current, max_tokens, self._system(today), container)
             request["tool_choice"] = self._auto()
@@ -1180,7 +1206,7 @@ class AnthropicToolAgent:
                         more = self._more(current, container, code, max_tokens, today)
                         after = _writes_after(follow)
                         async for text in self._texts(
-                            events, started, "도구 결과 답변", more, after
+                            events, started, "도구 결과 답변", more, after, wrote, ran
                         ):
                             yield text
                         return
@@ -1220,6 +1246,7 @@ class AnthropicToolAgent:
                 )
             outs = await follow_all(follow, calls)
             wrote = wrote or any(tools.card_entry(call.name) is not None for call in calls)
+            ran = ran or any(isinstance(out, RunShown) for out in outs)
             content = tuple(block.model_dump(exclude_none=True) for block in final.content)
             pairs = zip(calls, outs, strict=True)
             results = {call.use_id: out or rules.READ_NOT_RUN for call, out in pairs}
@@ -1232,7 +1259,9 @@ class AnthropicToolAgent:
         request = self._request(current, max_tokens, self._system(today), container)
         request["tool_choice"] = TOOL_CHOICE_NONE
         events = self._events(request)
-        async for text in self._texts(events, time.monotonic(), "도구 결과 답변", wrote=wrote):
+        async for text in self._texts(
+            events, time.monotonic(), "도구 결과 답변", wrote=wrote, ran=ran
+        ):
             yield text
 
     async def resume(
