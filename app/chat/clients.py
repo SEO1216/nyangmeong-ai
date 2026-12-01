@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -343,6 +344,14 @@ CARD_GUIDE_NOTE = (
     "안내 글이다: 초안의 뜻 그대로 한두 문장으로 짧게 다시 쓴다. "
     "초안에 없는 일을 하겠다거나 했다고 말하지 않는다."
 )
+# 카드 없는 취소·확인 말 (2026-12-01 자율성 ③ 남은 메모 ①) : 앞 대화의 결과 글에 맞게
+NO_CARD_NOTE = (
+    "안내 글이다: 회원이 취소·확인 말을 했지만 지금 확인을 기다리는 내용이 없다. "
+    "한두 문장으로 짧게 쓴다. [앞 대화]의 가장 최근 결과 글이 '취소됨 —'이면 무엇을 이미 "
+    "취소했는지 말하고, '✔'이면 이미 저장돼 취소할 수 없고 되돌리려면 지워 달라고 말하면 "
+    "된다고 쓴다. 그런 결과 글이 없으면 초안의 뜻대로 쓴다. "
+    "초안에 없는 일을 하겠다거나 했다고 말하지 않고, 도구 이름(영어)을 쓰지 않는다."
+)
 # 분석 카드 글 (2026-11-30 추가-2 D) : 머리 줄은 이미 보임, 줄 항목은 그대로
 CARD_ANALYSIS_NOTE = (
     "분석 결과 카드 글이다: [앞 대화]의 머리 줄은 회원에게 이미 보였으니 그 병원·날짜·금액을 "
@@ -457,6 +466,63 @@ GUIDE_RULES = (
     "- 질문과 관계없는 항목은 쓰지 않는다. [6-1] 같은 항목 번호는 답에 쓰지 않는다.\n\n"
     "안내서\n"
 )
+
+
+# 글 뒤 쓰기 도구 응답의 한 일·할 일 말 (2026-12-01 자율성 ③ 남은 메모 ② 검증 1회차 실측 8/8
+# "지우겠습니다"·"삭제할게요"·"확인 내용을 아래에 띄웠습니다") : 실행 안내는 서버가 따로 보냄
+_CLAIM_DONE = re.compile(
+    r"띄웠|지웠|남겼|(진행|삭제|등록|저장|기록|수정|변경|추가|해제|지정)(했|됐|되었|해 ?드렸)"
+)
+# 할 일 말 : "지우겠습니다"·"삭제할게요"·현재형 "띄웁니다"·"삭제합니다" (추가-1 검증 방 1907)
+_CLAIM = re.compile(
+    rf"겠습니다|겠어요|게요[.!~]*$|띄[우웁워울]|지웁니다"
+    rf"|(진행|삭제|등록|저장|기록|수정|변경|추가|해제|지정)합니다|{_CLAIM_DONE.pattern}"
+)
+# 문장 끝 : 마침표·물음표·느낌표·물결 뒤 공백, 또는 줄바꿈 ("4.2kg"의 점은 끝이 아님)
+_SENTENCE_END = re.compile(r"[.!?~]+\s+|\n+")
+
+
+class _HeldClaims:
+    """글 뒤 쓰기 도구가 올 수 있는 답 글 : 문장 단위로 흘리다가 한 일·할 일 말 문장이 나오면
+    그 뒤를 응답 끝까지 잡아 둠. 끝에 쓰기 도구가 붙었으면 잡아 둔 한 일·할 일 말 문장만 버림.
+    앞서 흘린 글이 없으면(글 전체가 그 말뿐) 빈 답이 되지 않게 그대로 둠
+    - claim : 뺄 문장. 쓰기 카드 뒤 이어 쓴 답 글은 바로 실행 글을 겸해 한 일 말(_CLAIM_DONE)만"""
+
+    def __init__(self, claim: "re.Pattern[str]" = _CLAIM) -> None:
+        self.claim = claim
+        self.rest = ""
+        self.held: list[str] = []
+        self.sent = False
+
+    def feed(self, text: str) -> list[str]:
+        self.rest += text
+        out: list[str] = []
+        start = 0
+        for match in _SENTENCE_END.finditer(self.rest):
+            out += self._sentence(self.rest[start : match.end()])
+            start = match.end()
+        self.rest = self.rest[start:]
+        return out
+
+    def _sentence(self, sentence: str) -> list[str]:
+        if self.held or self.claim.search(sentence.strip()):
+            self.held.append(sentence)
+            return []
+        if sentence.strip():
+            self.sent = True
+        return [sentence]
+
+    def flush(self, writes: bool) -> list[str]:
+        tail = self._sentence(self.rest) if self.rest else []
+        self.rest = ""
+        held, self.held = self.held, []
+        if writes and self.sent:
+            kept = [s for s in held if not self.claim.search(s.strip())]
+            if len(kept) < len(held):
+                logger.info("글 뒤 쓰기 도구: 한 일·할 일 말 %d문장 뺌", len(held) - len(kept))
+            held = kept
+        # 줄 끝 공백만 남으면 버림
+        return tail + ([s for s in held if s.strip()] if writes else held)
 
 
 @dataclass(frozen=True)
@@ -632,10 +698,19 @@ TOOL_RULES = (
     "'진행했습니다'처럼 글로 약속하거나 한 척하지 말고 그 쓰기 도구를 부른다. "
     "쓰기 도구를 부르지 않았으면 했다거나 하겠다고 쓰지 않는다. "
     "읽기 결과를 받은 뒤 같은 메시지의 쓰기('맨 위 거 지워 줘' 등)가 남았으면 결과를 짧게 말한 뒤 "
-    "글로 끝내지 말고 그 응답 안에서 바로 그 쓰기 도구를 부른다.\n"
+    "글로 끝내지 말고 그 응답 안에서 바로 그 쓰기 도구를 부른다. "
+    # 2026-12-01 자율성 ③ 남은 메모 ② : 읽기 답 글에 "삭제를 진행했어요. 삭제할게요."
+    "이때 글에는 읽은 결과만 짧게 쓰고 '진행했어요'·'지웠어요'·'삭제할게요'처럼 한 일이나 "
+    "할 일을 말하지 않는다. 실행 안내는 서버가 따로 보낸다.\n"
     # 2026-12-01 자율성 ③ : 실행·취소를 되풀이한 방에서 취소 말에 drop_card 대신 글 답
     "- 확인을 기다리는 카드가 있는 턴의 취소 말('아니'·'취소')은 앞에서 몇 번 취소했어도 "
     "글로 답하지 않고 drop_card를 부른다.\n"
+    # 2026-12-01 자율성 ③ 남은 메모 ① : 카드 없이 "아니 취소"에 글로 "drop_card"라고 답함(방 1827)
+    "- run_card·drop_card는 확인을 기다리는 카드가 있을 때만 부른다. 카드가 없는데 취소·확인 "
+    "말을 하면 도구 없이 짧게 글로 답한다: 가장 최근 결과 글이 '취소됨 —'이면 무엇을 이미 "
+    "취소했는지, '✔'이면 이미 저장돼 취소할 수 없고 되돌리려면 지워 달라고 말하면 된다고, "
+    "앞에 그런 결과가 없으면 지금 취소하거나 실행할 내용이 없다고 쓴다. "
+    "도구 이름(영어)을 글에 쓰지 않는다.\n"
     # 반려동물마다 다른 값 (2026-12-01) : 한 번 부르면 서버가 같은 값을 이름마다 복사함
     "- 같은 쓰기를 여러 반려동물에 할 때 값이 아이마다 다르면('누리 4.5, 코코 5.6') 아이마다 "
     "같은 쓰기 도구를 따로 부르고 pet_name에는 그 아이 이름 하나만 넣는다. 값이 모두 같으면 "
@@ -988,11 +1063,19 @@ class AnthropicToolAgent:
         task: str,
         more: "Callable[[Message], AsyncIterator[str]] | None" = None,
         after: "Callable[[Message], Awaitable[None]] | None" = None,
+        wrote: bool = False,
     ) -> AsyncIterator[str]:
         # after : 글 뒤 쓰기 도구 호출을 실행(카드만 붙임, 2026-12-01 자율성 ③)
+        # wrote : 이 답 글 앞에 쓰기 카드를 만듦 -> 실행 전 한 일 말 문장을 뺌(추가-1)
         length = 0
         pending: Message | None = None
         writes: Message | None = None
+        # 글 뒤 쓰기가 올 수 있으면 한 일·할 일 말 문장부터 잡아 둠 (2026-12-01 남은 메모 ②)
+        held = None
+        if wrote:
+            held = _HeldClaims(_CLAIM_DONE)
+        elif after is not None:
+            held = _HeldClaims()
         try:
             async for event in events:
                 if isinstance(event, Message):
@@ -1016,7 +1099,11 @@ class AnthropicToolAgent:
                     self._log(event, task, started, length)
                 elif event.type == "content_block_delta" and event.delta.type == "text_delta":
                     length += len(event.delta.text)
-                    yield event.delta.text
+                    if held is None:
+                        yield event.delta.text
+                    else:
+                        for text in held.feed(event.delta.text):
+                            yield text
         except (anthropic.APIError, httpx2.HTTPError) as error:
             self.usage.record(errored(ExternalApi.CHAT, started, error))
             reason = _stream_failure(error)
@@ -1024,6 +1111,9 @@ class AnthropicToolAgent:
             raise AnswerError(reason) from None
         finally:
             await events.aclose()
+        if held is not None:
+            for text in held.flush(wrote or (writes is not None and after is not None)):
+                yield text
         if pending is not None and more is not None:
             async for text in more(pending):
                 yield text
@@ -1061,6 +1151,8 @@ class AnthropicToolAgent:
             return
         round_no = 0
         code_rounds = 0
+        # 결과 뒤 고른 쓰기(카드) 도구가 있었는지 : 마지막 답 글의 한 일 말을 뺌(추가-1)
+        wrote = False
         while round_no < FOLLOW_ROUNDS:
             request = self._request(current, max_tokens, self._system(today), container)
             request["tool_choice"] = self._auto()
@@ -1114,6 +1206,7 @@ class AnthropicToolAgent:
                     "통과" if call.args else "거부",
                 )
             outs = await follow_all(follow, calls)
+            wrote = wrote or any(tools.card_entry(call.name) is not None for call in calls)
             content = tuple(block.model_dump(exclude_none=True) for block in final.content)
             pairs = zip(calls, outs, strict=True)
             results = {call.use_id: out or rules.READ_NOT_RUN for call, out in pairs}
@@ -1125,7 +1218,8 @@ class AnthropicToolAgent:
             turnlog.tag(turnlog.AGENT_LIMIT)
         request = self._request(current, max_tokens, self._system(today), container)
         request["tool_choice"] = TOOL_CHOICE_NONE
-        async for text in self._texts(self._events(request), time.monotonic(), "도구 결과 답변"):
+        events = self._events(request)
+        async for text in self._texts(events, time.monotonic(), "도구 결과 답변", wrote=wrote):
             yield text
 
     async def resume(
