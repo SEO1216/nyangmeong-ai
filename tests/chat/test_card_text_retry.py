@@ -48,7 +48,7 @@ def _turn(client, java, agent: FakeToolAgent, said: str) -> tuple[dict, str]:
     use_agent(client, agent)
     room = room_of(client, java, pet_sn=CHOCO)
     done = done_of(send(client, room, said))
-    return done, java.rooms[room]["messages"][-1]["cnvrsCn"]
+    return done, service.hide_card_lines(java.rooms[room]["messages"][-1]["cnvrsCn"])
 
 
 def test_빈_칸이_있는_확인_카드_글은_빈_칸을_묻는_지시여야_한다(client, java):

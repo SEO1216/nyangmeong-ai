@@ -127,10 +127,6 @@ class ConversationMessage(_Camel):
     cmptn_yn: bool = True
 
 
-class ConversationDetail(ConversationSummary):
-    messages: list[ConversationMessage]
-
-
 class IntentKind(StrEnum):
     # FN-AIM-001-05 : 의도 분기 결과. 괄호는 이어지는 화면
     REGISTER = "REGISTER"  # 일정 생성 확인(SCR-AIM-012)
@@ -227,7 +223,7 @@ class ActionCall(_Camel):
 class ActionCard(_Camel):
     """[확인 카드(2단계 쓰기)]
     - React가 params로 폼을 그리고 [확인] 때 call로 Java 공개 API 실행
-    - Python은 카드·실행 결과 미저장 : 결과 요약만 action-result로 저장"""
+    - 처리 전 카드는 그 AI 메시지 숨은 줄(FN-AIM-012-16) : 결과 요약은 action-result로 저장"""
 
     tool: str
     domain: str
@@ -248,6 +244,18 @@ class ActionCard(_Camel):
     # 삭제 카드(call.method DELETE)의 대상 글 : 이 턴 READ 결과 행으로 Python이 만듦 (2026-11-25)
     # React는 보여 주고 다음 메시지·action-result에 그대로 돌려보낸다. 없으면 null
     target_text: str | None = None
+
+
+class PendingActions(_Camel):
+    # FN-AIM-012-16 : 처리 전 확인 카드(가장 최근 묶음)와 그 카드를 준 AI 메시지 번호
+    ai_cnvrs_msg_sn: int
+    actions: list[ActionCard]
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[ConversationMessage]
+    # FN-AIM-012-16 : 되살릴 처리 전 카드, 없으면 null
+    pending_actions: PendingActions | None = None
 
 
 class StepEvent(_Camel):
@@ -432,7 +440,7 @@ class ReceiptNoCardReason(StrEnum):
 
 
 class ReceiptCardResult(_Camel):
-    # 저장한 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
     no_card_reason: ReceiptNoCardReason | None = None
@@ -574,13 +582,13 @@ class LesionCardRequest(_Camel):
 
 
 class LesionCardResult(_Camel):
-    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
 
 
 class CheckupCardResult(_Camel):
-    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
     # 카드가 없는 이유. 검진기록 0건일 때만 NO_CHECKUP, 그 밖은 null

@@ -6,7 +6,7 @@ import pytest
 
 from app.chat import catalog, rules, tools
 from app.chat.schemas import ROLE_AI, ROLE_USER
-from app.chat.service import EXPENSE_NO_TOOL, EXPENSE_TOOL
+from app.chat.service import EXPENSE_NO_TOOL, EXPENSE_TOOL, hide_card_lines
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import FakeToolAgent, fake_catalog, fake_catalog_json
 from tests.chat.test_action import send
@@ -64,7 +64,7 @@ def recognized(ocr: dict = OCR, **extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 def test_인식_결과로_지출_등록_카드를_준다(client, java):

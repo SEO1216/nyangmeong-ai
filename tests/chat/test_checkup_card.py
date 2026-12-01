@@ -14,6 +14,7 @@ from app.chat.service import (
     CHECKUP_NO_TOOL,
     CHECKUP_PICK_RECORD,
     _md,
+    hide_card_lines,
 )
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import (
@@ -82,7 +83,7 @@ def recognized(**extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 def test_검진기록이_1건이면_카드에_채우고_요약_글을_저장한다(client, java):

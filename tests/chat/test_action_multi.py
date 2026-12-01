@@ -14,6 +14,7 @@ from app.chat.service import (
     ACTION_DROP_MESSAGE,
     ACTION_EXECUTE_MESSAGE,
     ACTION_MAX_CARDS,
+    hide_card_lines,
 )
 from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent, judged_raw
 from tests.chat.test_action import AJAX, send
@@ -129,7 +130,7 @@ def test_이어_주는_말이_있으면_남은_쓰기_도구를_이어_골라_�
     assert lines[0].startswith("1. 초코 건강 일지 기록 — 체중")
     assert lines[1].startswith("2. 초코 일정 등록 — 병원")
     assert "'등록해 줘'" in lines[2]
-    assert java.ai_messages(room)[-1]["cnvrsCn"] == text
+    assert hide_card_lines(java.ai_messages(room)[-1]["cnvrsCn"]) == text
     # 두 번째 고르기 : 첫 카드 도구에 이어 고르기 결과를 돌려줌, 세 번째에서 도구 없음으로 끝
     assert len(agent.decides) == 3
     result = agent.decides[1][0][-1]["content"][0]
