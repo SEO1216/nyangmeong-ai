@@ -138,3 +138,12 @@ def test_평가처럼_다른_날을_오늘로_주면_지금_시각은_빼고_보
     texts = [block["text"] for block in clients.tool_system_blocks(TODAY)]
 
     assert not any(text.startswith("지금 시각") for text in texts)
+
+
+def test_삭제_명령도_바로_실행_예에_들고_글로만_약속하지_않는_규칙이_있다():
+    # 2026-12-01 자율성 ③ : 삭제도 첫 턴 명령이면 바로 실행(사람 결정 "바로 삭제")
+    rules_text = clients.TOOL_RULES
+    for word in ("'지워 줘'", "'삭제해 줘'", "'없애 줘'", "'맨 위 거'"):
+        assert word in rules_text
+    assert "글로 약속하거나 한 척하지 말고 그 쓰기 도구를 부른다" in rules_text
+    assert "앞에서 몇 번 취소했어도" in rules_text
