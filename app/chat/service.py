@@ -928,7 +928,8 @@ def _tool_judged(
             # 건강 말이 없는 바로 답("오늘 날씨 어때?")도 고지 없음(2026-11-25)
             # 코드 안에서 고지 READ가 성공했으면 고지
             talk = rules.is_small_talk(text)
-            notice = not talk and rules.is_health_topic(text)
+            # 2026-12-01 추가-2 (방 2062) : 쓰기 도구를 안 고른 쓰기 요청 말의 바로 답은 고지 없음
+            notice = not talk and rules.is_health_topic(text) and not rules.asks_write(text)
             if follow is not None and follow.notice_reads:
                 notice = True
             # FN-AIM-002-04 : 질문 글이 룰 키워드에 걸리면 그 행을 바로가기로, 인사·잡담 제외
@@ -4210,8 +4211,9 @@ def _confirm_line(cards: Sequence[ActionCard]) -> str:
     return _worded(ACTION_ASK_CONFIRM, cards)
 
 
-def _missing_lines(cards: list[ActionCard]) -> list[str]:
-    # 빈 칸 되물음 줄 : 카드 하나면 지금 문구, 여럿이면 빈 칸이 있는 카드마다 번호로
+def _missing_lines(cards: list[ActionCard], numbered: bool = True) -> list[str]:
+    # 빈 칸 되물음 줄 : 카드 하나면 지금 문구, 여럿이면 카드를 반려동물 이름(못 가르면 번호)으로
+    # numbered : 글에 번호 요약 줄이 있음(없으면 번호를 쓰지 않음)
     if len(cards) == 1:
         if not _said_missing(cards[0]):
             return []
@@ -4226,7 +4228,10 @@ def _missing_lines(cards: list[ActionCard]) -> list[str]:
         if not rest:
             return [same]
         return [same, ACTION_ASK_MISSING_REST.format(names=_names_subject(rest))]
+    # frontend-99 (2026-12-01) : 화면에 없는 번호 대신 반려동물 이름, 묻는 말은 끝에 한 번만
+    whos = _missing_whos(cards, numbered)
     lines: list[str] = []
+    groups: dict[tuple[str, ...], list[str]] = {}
     for no, item in enumerate(cards, start=1):
         if not _said_missing(item):
             continue
@@ -4236,14 +4241,41 @@ def _missing_lines(cards: list[ActionCard]) -> list[str]:
             if not names:
                 lines.append(ACTION_ASK_MISSING_UNNAMED_NO.format(no=no))
                 continue
-            lines.append(ACTION_ASK_MISSING_NO.format(no=no, names=_names_subject(names)))
+            groups.setdefault(tuple(names), []).append(whos[no - 1])
             continue
         # 같은 이름이라 못 정함 : 카드 하나일 때처럼 어느 아이인지 먼저 (2026-11-23)
         lines.append(ACTION_ASK_SAME_PET_NO.format(no=no, line=same))
         rest = [name for name in names if name != PET_LABEL]
         if rest:
             lines.append(ACTION_ASK_MISSING_REST_NO.format(no=no, names=_names_subject(rest)))
+    # "탄이, 까미의 체중" : 빈 칸 이름이 같은 카드는 한 덩이로
+    parts = [
+        f"{', '.join(dict.fromkeys(who for who in owners if who))}의 {', '.join(names)}"
+        if any(owners)
+        else ", ".join(names)
+        for names, owners in groups.items()
+    ]
+    if parts:
+        lines.append(ACTION_ASK_MISSING.format(names=_names_subject(parts)))
     return lines
+
+
+def _missing_whos(cards: list[ActionCard], numbered: bool) -> list[str]:
+    """빈 칸 되물음에서 카드를 가리키는 말 : 반려동물 이름, 이름으로 못 가르면 번호
+    - 같은 이름·같은 빈 칸 카드가 또 있거나 반려동물이 안 정해졌으면 번호("1번")
+    - numbered=False(번호 요약 줄이 없는 글)면 번호 대신 카드 이름, 그것도 겹치면 빈 글"""
+    keys = [(card.pet_nm, tuple(_missing_names(card))) for card in cards]
+    whos: list[str] = []
+    for no, (card, key) in enumerate(zip(cards, keys, strict=True), start=1):
+        named = card.pet_nm and catalog.PET_SN not in card.missing and keys.count(key) == 1
+        if named:
+            whos.append(card.pet_nm or "")
+        elif numbered:
+            whos.append(f"{no}번")
+        else:
+            labels = [other.label for other in cards]
+            whos.append(card.label if card.label and labels.count(card.label) == 1 else "")
+    return whos
 
 
 def _same_pet_line(card: ActionCard) -> str | None:
@@ -4275,10 +4307,10 @@ def _said_missing(card: ActionCard) -> list[str]:
 
 
 def _missing_names(card: ActionCard) -> list[str]:
-    return _field_names(card.tool, _said_missing(card))
+    return _field_names(card.tool, _said_missing(card), card.values)
 
 
-def _field_names(tool: str, fields: Sequence[str]) -> list[str]:
+def _field_names(tool: str, fields: Sequence[str], values: dict | None = None) -> list[str]:
     # Java 칸 -> 도구 설명의 LLM 칸 설명 앞부분("기록 날짜"). 설명이 없으면 이름을 빼고
     # Java 칸 이름은 보이지 않는다. date hook이 만드는 칸(hrInptYn)은 날짜 칸 이름으로 합침
     entry = tools.card_entry(tool)
@@ -4301,9 +4333,31 @@ def _field_names(tool: str, fields: Sequence[str]) -> list[str]:
         desc = prompt.params[llm].description if prompt and llm in prompt.params else ""
         # "기록 날짜 YYYY-MM-DD. …" -> "기록 날짜" : 형식 표기(영문·숫자)와 괄호·마침표 뒤는 뗀다
         name = re.split(r"[.(:,]|\s+(?=[A-Z0-9])", desc, maxsplit=1)[0].strip()
+        name = _short_name(name, entry, values or {})
         if name and name not in names:
             names.append(name)
     return names
+
+
+def _short_name(name: str, entry: "catalog.CatalogEntry | None", values: dict) -> str:
+    # "체중·식사량·음수량·산책의 수치" -> "수치", 같은 카드의 지표 코드가 정해졌으면 "체중"
+    # (2026-12-01 frontend-99·SJM 피드백 ⑤ : 칸 설명 앞부분이 길다)
+    head, sep, tail = name.rpartition("의 ")
+    if not sep or "·" not in head or not tail:
+        return name
+    metric = _value_name(entry, values) if entry else None
+    return metric or tail
+
+
+def _value_name(entry: "catalog.CatalogEntry", values: dict) -> str | None:
+    # 같은 카드의 코드 칸 값 이름 중 수치 지표(체중·식사량 등), 모르면 None
+    for name, param in entry.params.items():
+        if param.type != "code" or values.get(name) is None:
+            continue
+        nm = next((code.nm for code in param.codes or () if code.cd == values[name]), None)
+        if nm in VALUE_UNITS:
+            return nm
+    return None
 
 
 def _names_subject(names: list[str]) -> str:
@@ -4350,7 +4404,7 @@ async def _action_answer(
         return
     pets = await register.contexts.get_pets() if any(_uses_pets(e) for e in entries) else []
     cards = [card for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
-    missing = _missing_lines(cards)
+    missing = _missing_lines(cards, numbered=False)
     if missing:
         ask = await _worded_answer(agent, context, "\n".join(missing), cards, False)
         saved = await _save(repo, turn.room_sn, ask, True, cards)
@@ -4534,6 +4588,10 @@ async def card_message(
         # 추가-3 : 삭제가 아닌 확인 카드 글은 따옴표 확인 말 없이 자연스럽게 묻게
         # 빈 칸이 있으면 확인 대신 빈 칸을 묻게 (2026-11-30 ⑨)
         note = CARD_ASK_MISSING_NOTE if _missing_lines(cards) else CARD_ASK_FREE_NOTE
+    if not run and len(cards) > 1 and _CARD_NO.search(draft):
+        # frontend-99 (2026-12-01) : 글에 카드 번호를 쓰면 번호 요약 줄도 글자 그대로 남김
+        kept = draft.splitlines()
+        lines = [*lines, *(line for line in _summary_lines(cards) if line in kept)]
     # 설정 한도(CARD_TEXT_TIMEOUT_SEC)와 받은 한도 중 작은 것
     limit_sec = min(limit_sec, get_settings().card_text_timeout_sec)
     loop = asyncio.get_running_loop()
@@ -4637,7 +4695,18 @@ def _card_text_problem(
         return "빈 칸 값을 묻지 않고 '…드릴게요'처럼 대신 하겠다는 말로 끝냈다"
     if cards and _CARD_PROMISE.search(flat) and not _CARD_PROMISE.search(plain_draft):
         return "아직 확인 전인데 '…할게요'처럼 하겠다고 썼다"
+    if _missing_lines(cards):
+        # frontend-99 ③ (2026-12-01) : 비어 있다는 말·묻는 말을 초안보다 많이 되풀이
+        for words in _CARD_ASK_REPEAT:
+            if len(words.findall(flat)) > max(len(words.findall(plain_draft)), 1):
+                return "비어 있다는 말이나 값을 알려 달라는 말을 두 번 넘게 썼다(끝에 한 번만)"
     return None
+
+
+# 카드 번호("1번") : 번호 요약 줄을 남겨야 하는 글
+_CARD_NO = re.compile(r"(?<!\d)\d+번")
+# 빈 칸 되물음에서 한 번만 쓸 말(띄어쓰기 없앤 글 기준)
+_CARD_ASK_REPEAT = (re.compile("비어있"), re.compile("알려|말씀해"))
 
 
 def _has_number(flat: str, token: str) -> bool:
@@ -4815,7 +4884,7 @@ def _result_text(
             failed = ACTION_FAILED_MESSAGE.format(label=f"{label} · {summary}" if parts else label)
         if not errors:
             return failed
-        names = _field_names(entry.name, errors)
+        names = _field_names(entry.name, errors, values)
         fix = ACTION_FAILED_FIX.format(names=_names_object(names)) if names else None
         return f"{failed} {fix or ACTION_FAILED_FIX_UNNAMED}"
     return f"✔ {label}" + (f" — {summary}" if parts else "")
