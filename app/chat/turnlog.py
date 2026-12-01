@@ -57,7 +57,7 @@ TEXT_TAGS: dict[str, tuple[str, ...]] = {
     ),
     "same_pet": ("ACTION_ASK_SAME_PET", "ACTION_ASK_SAME_PET_CHIP"),
     # 프로그래밍식 도구 호출 : 코드에 주는 tool_result 글이라 그 자리에서 태그(tag)
-    "code_refused": ("CODE_NOT_READ",),
+    "code_refused": ("CODE_NOT_READ", "CODE_NO_FILE"),
     "code_limit": ("CODE_LIMIT",),
     "action_failed": (
         "ACTION_FAILED_MESSAGE",

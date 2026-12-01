@@ -1,6 +1,6 @@
 {
-  "version": "fc7d0140f7f7afeff9bd46743cf6ba3b70e014d6dac7acf774d551ff6425f868",
-  "structureVersion": "d1fe62d7b2fb38bfbdedf8d950f6c12799d3be6932dc5faa086f8bc91f54cbad",
+  "version": "18f8479fd427429204d33b05fa4cb4f1bbcd6ff3e9402c7bab2acfef50c5d1cd",
+  "structureVersion": "af74d4e66c0e4a72070284c7b5139581fe517d34ebfe0fd8aedb3b547244349a",
   "tools": [
     {
       "name": "accept_caregiver_invitation",
@@ -926,6 +926,18 @@
       "rules": []
     },
     {
+      "name": "get_observation_photo",
+      "domain": "health",
+      "kind": "READ",
+      "call": {"method": "GET", "path": "/api/pets/{petSn}/observation-cycles/{obsrvCyclSn}/photo"},
+      "params": {
+        "petSn": {"in": "path", "type": "long", "required": true},
+        "obsrvCyclSn": {"in": "path", "type": "long", "required": true}
+      },
+      "rules": [],
+      "response": "file"
+    },
+    {
       "name": "get_pet",
       "domain": "pet",
       "kind": "READ",
@@ -1427,6 +1439,14 @@
         "ckupRcdSn": {"in": "query", "type": "long"},
         "prscSttsCd": {"in": "query", "type": "code", "group": "HLTG06"}
       },
+      "rules": []
+    },
+    {
+      "name": "list_received_caregiver_invitations",
+      "domain": "pet",
+      "kind": "READ",
+      "call": {"method": "GET", "path": "/api/caregiver-invitations/received"},
+      "params": {},
       "rules": []
     },
     {

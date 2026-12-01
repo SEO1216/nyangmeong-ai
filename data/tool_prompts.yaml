@@ -494,9 +494,7 @@ draft_pet_update:
       description: 더하거나 빼거나 바꿀 질환(말한 항목만, 쉼표로 구분)
 
 # 건강 READ 도구 (docs/design/tool-catalog.md 8절 4번) : Python이 바로 실행, 결과로 답한다
-# get_checkup·list_etc_inspections·list_observation_cycles는 싣지 않는다 :
-#   필수 번호 칸(ckupRcdSn·obsrvArtclSn)을 LLM이 알 수 없음(한 턴 READ 1번, 읽기 결과는 이력에 안 남음)
-# 앞 결과의 번호 칸(careArtclSn·ckupRcdSn·obsrvCyclSn)도 같은 이유로 LLM 칸에 두지 않는다
+# 번호 칸(ckupRcdSn·obsrvArtclSn·obsrvCyclSn 등)은 이 턴 앞 READ 결과에 나온 값만 쓴다(catalog.read_request)
 
 get_health_indicators:
   label: 건강 지표
@@ -790,7 +788,8 @@ list_observation_cycles:
       예) "등에 난 혹 회차별로 크기 어땠어?"
     쓰지 않을 때: 관찰 항목 목록·처음과 마지막 비교는 list_observation_items.
     인자: obsrv_artcl_sn은 list_observation_items 결과의 obsrvArtclSn만 쓴다. 결과가 없으면 list_observation_items를 먼저 부른다.
-    말하는 법: 받은 기록만 쓴다. 진단하지 않고, 크기가 커지면 수의사 상담을 권한다.
+    말하는 법: 받은 기록만 쓴다. obsrvSz는 mm 값이라 받은 숫자에 mm를 붙여 말한다(1이면 1mm, cm로 바꾸지 않는다).
+      진단하지 않고, 크기가 커지면 수의사 상담을 권한다.
   params:
     obsrv_artcl_sn:
       java: obsrvArtclSn
@@ -798,6 +797,31 @@ list_observation_cycles:
     obsrv_cycl_sn:
       java: obsrvCyclSn
       description: 관찰 회차 번호. 앞 결과의 obsrvCyclSn만, 모르면 비운다
+
+get_observation_photo:
+  label: 관찰 사진
+  screen: SCR-HLT-002
+  hooks: [pet]
+  notice: true
+  description: |
+    관찰 기록 한 회차의 사진을 불러와 직접 본다. 아무것도 저장하지 않는다. 한 번에 사진 한 장이다.
+
+    쓸 때: 관찰 사진이 어떻게 생겼는지, 회차끼리 사진이 어떻게 달라졌는지 묻는 말.
+      예) "지난번 관찰 사진이랑 비교해 줘", "등에 난 혹 처음 사진이랑 지금 사진 어때?"
+    쓰지 않을 때: 크기·변화 기록만 묻는 말은 list_observation_cycles(사진을 볼 필요 없음).
+      사진을 바꾸는 말은 draft_observation_cycle_update.
+    인자: obsrv_cycl_sn은 이 턴 list_observation_cycles 결과의 obsrvCyclSn만 쓴다. 결과가 없으면
+      list_observation_items → list_observation_cycles를 먼저 부른다. 비교하려면 회차마다 한 번씩 부른다.
+      회차가 많으면 첫 회차와 최근 몇 장만 고른다. 사진이 없는 회차도 있다(불러오지 못함). 최근 회차 사진을
+      불러오지 못하면 그 바로 앞 회차 사진을 한 번 더 부른다(그것도 없으면 더 찾지 않고 있는 사진으로 답한다).
+    말하는 법: 크기는 사진으로 재지 않고 회차 기록의 obsrvSz·obsrvChgCd를 쓴다. obsrvSz는 mm 값이라
+      받은 숫자에 mm를 붙여 말한다(1이면 1mm, cm로 바꾸지 않는다). 사진으로는
+      색·모양·경계·표면만 말한다. 진단하지 않고, 변화가 커 보이면 동물병원 진료를 권한다.
+      사진을 불러오지 못한 회차는 못 봤다고 말한다.
+  params:
+    obsrv_cycl_sn:
+      java: obsrvCyclSn
+      description: 사진을 볼 관찰 회차 번호. 이 턴 list_observation_cycles 결과의 obsrvCyclSn만, 모르면 비운다
 
 list_expenses:
   label: 지출 목록
@@ -979,8 +1003,21 @@ list_sent_caregiver_invitations:
     쓸 때: 보낸 초대가 수락됐는지, 아직 남아 있는지 묻는 말.
       예) "내가 보낸 초대 수락됐어?", "공동양육 초대 보낸 거 있어?"
     쓰지 않을 때: 이미 같이 돌보는 사람은 list_caregivers. 초대하는 방법은 search_guide.
-      보낸 초대를 거두는 말은 cancel_caregiver_invitation. 받은 초대는 get_caregiver_invitation.
+      보낸 초대를 거두는 말은 cancel_caregiver_invitation. 받은 초대는 list_received_caregiver_invitations.
     말하는 법: 받는 사람은 닉네임으로만 쓴다. 이메일·전화번호 같은 연락처는 결과에 있어도 말하지 않는다.
+
+list_received_caregiver_invitations:
+  label: 받은 공동양육 초대
+  screen: SCR-MYP-004
+  description: |
+    내가 받은 공동양육 초대 목록(초대 번호·보낸 사람·반려동물·만료)을 읽어 와 답한다. 만료 전 대기 중인 초대만 온다.
+    아무것도 저장하지 않는다.
+
+    쓸 때: 받은 초대가 있는지, 누가 보냈는지 묻는 말. 받은 초대를 수락·거절하라는 말인데 이 턴에
+      초대 번호(jntBrupInvtnSn)를 아직 모를 때 먼저 부른다.
+      예) "받은 공동양육 초대 있어?", "받은 초대 수락해 줘"(이 목록부터)
+    쓰지 않을 때: 내가 보낸 초대는 list_sent_caregiver_invitations. 이미 같이 돌보는 사람은 list_caregivers.
+    말하는 법: 받은 것만 쓴다. 보낸 사람은 닉네임으로만 쓴다. 목록이 비면 받은 초대가 없다고 한다.
 
 list_daily_missions:
   label: 케어미션
@@ -2466,12 +2503,14 @@ get_caregiver_invitation:
     쓸 때: 받은 초대가 누구에게서 왔는지, 어떤 반려동물인지, 언제까지인지 묻는 말.
       예) "받은 공동양육 초대 누가 보낸 거야?", "그 초대 어떤 아이야?"
     쓰지 않을 때: 내가 보낸 초대는 list_sent_caregiver_invitations. 이미 같이 돌보는 사람은 list_caregivers.
-    인자: jnt_brup_invtn_sn은 이 턴 READ 결과의 jntBrupInvtnSn만 쓴다. 모르면 비운다(지어내지 않는다).
+      받은 초대 목록은 list_received_caregiver_invitations.
+    인자: jnt_brup_invtn_sn은 이 턴 list_received_caregiver_invitations 결과의 jntBrupInvtnSn만 쓴다.
+      결과가 없으면 list_received_caregiver_invitations를 먼저 부른다. 모르면 비운다(지어내지 않는다).
     말하는 법: 받은 내용만 쓴다. 이메일은 가려진 그대로 쓴다.
   params:
     jnt_brup_invtn_sn:
       java: jntBrupInvtnSn
-      description: 초대 번호. 이 턴 READ 결과의 jntBrupInvtnSn만, 모르면 비운다
+      description: 초대 번호. 이 턴 list_received_caregiver_invitations 결과의 jntBrupInvtnSn만, 모르면 비운다
 
 list_inquiries:
   label: 1:1 문의
@@ -2863,16 +2902,18 @@ accept_caregiver_invitation:
       예) "받은 공동양육 초대 수락해 줘", "그 초대 초코만 받을게"
     쓰지 않을 때: 받은 초대를 거절하는 말은 reject_caregiver_invitation. 초대 내용을 묻는 말은
       get_caregiver_invitation.
-    인자: jnt_brup_invtn_sn은 이 턴 get_caregiver_invitation 결과의 jntBrupInvtnSn만, 모르면 비운다.
-      pet_sns는 이 턴 get_caregiver_invitation 결과 pets의 petSn 중 말한 아이들(말하지 않았으면 모두).
+    인자: jnt_brup_invtn_sn은 이 턴 list_received_caregiver_invitations(또는 get_caregiver_invitation) 결과의
+      jntBrupInvtnSn만 쓴다. 결과가 없으면 list_received_caregiver_invitations를 먼저 부른다. 모르면 비운다.
+      받은 초대가 여럿이고 어느 것인지 말하지 않았으면 비운다.
+      pet_sns는 그 초대 결과 pets의 petSn 중 말한 아이들(말하지 않았으면 모두).
     말하는 법: 글을 쓰지 않는다. 카드는 서버가 만든다.
   params:
     jnt_brup_invtn_sn:
       java: jntBrupInvtnSn
-      description: 수락할 초대 번호. 이 턴 get_caregiver_invitation 결과의 jntBrupInvtnSn만, 모르면 비운다
+      description: 수락할 초대 번호. 이 턴 받은 초대 결과의 jntBrupInvtnSn만, 모르면 비운다
     pet_sns:
       java: petSns
-      description: 함께 돌볼 반려동물 번호 목록. 이 턴 get_caregiver_invitation 결과 pets의 petSn만
+      description: 함께 돌볼 반려동물 번호 목록. 이 턴 받은 초대 결과 pets의 petSn만
 
 reject_caregiver_invitation:
   label: 공동양육 초대 거절
@@ -2886,12 +2927,13 @@ reject_caregiver_invitation:
       예) "받은 공동양육 초대 거절해 줘", "그 초대 안 받을래"
     쓰지 않을 때: 내가 보낸 초대를 거두는 말은 cancel_caregiver_invitation. 수락하는 말은
       accept_caregiver_invitation.
-    인자: jnt_brup_invtn_sn은 이 턴 get_caregiver_invitation 결과의 jntBrupInvtnSn만, 모르면 비운다.
+    인자: jnt_brup_invtn_sn은 이 턴 list_received_caregiver_invitations(또는 get_caregiver_invitation) 결과의
+      jntBrupInvtnSn만 쓴다. 결과가 없으면 list_received_caregiver_invitations를 먼저 부른다. 모르면 비운다.
     말하는 법: 글을 쓰지 않는다. 카드는 서버가 만든다.
   params:
     jnt_brup_invtn_sn:
       java: jntBrupInvtnSn
-      description: 거절할 초대 번호. 이 턴 get_caregiver_invitation 결과의 jntBrupInvtnSn만, 모르면 비운다
+      description: 거절할 초대 번호. 이 턴 받은 초대 결과의 jntBrupInvtnSn만, 모르면 비운다
 
 draft_item_purchase:
   label: 아이템 구매

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import io
 import json
 import logging
@@ -31,6 +32,7 @@ from app.chat.clients import (
     ConversationSummarizer,
     ImageIntentError,
     ImageIntentJudge,
+    ReadImage,
     ReadMore,
     RegisterExtractor,
     ScopeVerdict,
@@ -101,7 +103,7 @@ from app.chat.schemas import (
 )
 from app.core.backend import BackendError, external_error, failure_reason
 from app.core.config import get_settings
-from app.core.image import validate_upload
+from app.core.image import to_jpeg, validate_upload
 from app.core.pdf import is_pdf_name, validate_pdf
 from app.core.response import AppError
 
@@ -185,6 +187,7 @@ READ_PET_LABEL = "조회한 반려동물: {name}"
 CODE_NOT_READ = (
     "이 도구는 코드에서 부를 수 없음. 읽기 도구만 코드에서 부르고 나머지는 코드 밖에서 부른다."
 )
+CODE_NO_FILE = "이 도구는 사진을 돌려줘 코드에서 부를 수 없음. 코드 밖에서 부른다."
 CODE_LIMIT = "코드 안 도구 호출 상한({limit}번)을 넘어 실행하지 않음. 받은 결과로 답한다."
 # READ 결과를 본 LLM이 쓰기 도구를 고른 경우의 tool_result : 카드는 done.action으로
 # 결과 뒤 navigate의 결과 글 : 화면은 옮기지 않고 답 아래 바로가기 버튼(done.shortcut)
@@ -1450,6 +1453,8 @@ async def _read_once(
         fields = catalog.read_missing(entry, values, first, seen, pet_sns)
         text = rules.READ_MISSING_ARGS.format(fields=", ".join(fields) or "일부")
         return _ReadOutcome(result=ToolFailed(text))
+    if entry.response == catalog.RESPONSE_FILE:
+        return await _read_file(entry, requests, pets, notice_reads)
     gate = asyncio.Semaphore(READ_CONCURRENCY)
 
     async def fetch(request: tuple[str, dict]) -> object | None:
@@ -1499,6 +1504,60 @@ async def _read_once(
     if unknown:
         blocks.insert(0, pet_unknown_text(READ_PET_UNKNOWN_NOTE, unknown))
     return _ReadOutcome(result="\n\n".join(blocks))
+
+
+# 파일 응답 READ 사진 : 긴 변 1568px JPEG (Anthropic 이미지 권장 크기, 5MB 상한 안)
+READ_IMAGE_LONG_EDGE = 1568
+READ_IMAGE_TYPE = "image/jpeg"
+
+
+async def _read_file(
+    entry: "catalog.CatalogEntry",
+    requests: list,
+    pets: _ReadPets,
+    notice_reads: set[str] | None,
+) -> _ReadOutcome:
+    """[파일 응답 READ] response: "file" 도구(관찰 사진, 2026-12-01)
+    - 본문을 JSON으로 읽지 않고 사진으로 : 이미지가 아니거나 열 수 없으면 그 요청은 실패
+    - 4xx·5xx는 JSON READ와 같이 실패 글(사진이 없는 회차 등)
+    - 결과는 ReadImage : tool_result에 image 블록, 턴 로그·진행 기록에는 글만"""
+    started = time.perf_counter()
+
+    async def fetch(request: tuple) -> bytes | None:
+        path, query = request[0], request[1]
+        try:
+            kind, data = await pets.read.reader.read_file(path, query)
+        except (AppError, BackendError) as error:
+            logger.info("READ 도구 Java 실패: %s %s", entry.name, type(error).__name__)
+            return None
+        if not kind.lower().startswith("image/"):
+            logger.info("READ 파일 이미지 아님: %s", entry.name)
+            return None
+        try:
+            return await asyncio.to_thread(to_jpeg, data, READ_IMAGE_LONG_EDGE)
+        except AppError:
+            logger.info("READ 파일 열 수 없음: %s", entry.name)
+            return None
+
+    photos = await asyncio.gather(*(fetch(r) for r in requests))
+    turnlog.read(len(requests))
+    if any(photo is None for photo in photos):
+        turnlog.tag(turnlog.READ_FAILED)
+    logger.info(
+        "READ 도구 시간: %s Java %d번 %dms",
+        entry.name,
+        len(requests),
+        (time.perf_counter() - started) * 1000,
+    )
+    images = [
+        (READ_IMAGE_TYPE, base64.b64encode(photo).decode("ascii")) for photo in photos if photo
+    ]
+    if not images:
+        return _ReadOutcome(result=rules.READ_FAILED)
+    if notice_reads is not None and entry.notice:
+        notice_reads.add(entry.name)
+    text = rules.READ_IMAGE_NOTE.format(label=entry.label or entry.name, count=len(images))
+    return _ReadOutcome(result=ReadImage(text, images))
 
 
 async def _read_answer(
@@ -1709,6 +1768,9 @@ class _Follow:
         if self.read.trace is not None:
             self.read.trace.note(call.name, outcome.result)
         # READ 뒤에도 쓰기 카드는 한 번 고를 수 있게 (2단계 ②, 목록 두 번 → 수정 카드)
+        # 사진 READ(ReadImage)는 이미 ReadMore라 사진을 그대로 들고 감
+        if isinstance(outcome.result, ReadMore):
+            return outcome.result
         return ReadMore(outcome.result)
 
     def failure(self, call: tools.ToolCall, retry: str, stop: str) -> str:
@@ -1765,6 +1827,11 @@ class _Follow:
             logger.info("코드 안 도구 인자 거부: %s", call.name)
             turnlog.tag(turnlog.BAD_ARGS)
             return rules.READ_FAILED
+        if entry.response == catalog.RESPONSE_FILE:
+            # 사진은 코드 실행 결과(글)로 넘길 수 없음
+            logger.info("코드 안 파일 도구 거부: %s", call.name)
+            turnlog.tag("code_refused")
+            return CODE_NO_FILE
         outcome = await _read_once(entry, call, self.pets, self.seen, self.notice_reads, self.rows)
         return outcome.ask if outcome.ask is not None else outcome.result
 

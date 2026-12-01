@@ -132,7 +132,7 @@
 {"id":"T132","type":"새도구","q":"동생 abc@example.com 으로 코코 공동양육 초대 보내 줘","intent":"초대 보내기(반려동물 목록 먼저) (새 도구, 2026-11-27)","tool":["draft_caregiver_invitation","list_pets"]}
 {"id":"T133","type":"새도구","q":"동생한테 보낸 공동양육 초대 취소해 줘","intent":"보낸 초대 취소(보낸 초대 먼저) (새 도구, 2026-11-27)","tool":["cancel_caregiver_invitation","list_sent_caregiver_invitations"]}
 {"id":"T134","type":"새도구","q":"받은 공동양육 초대 수락해 줘","intent":"초대 수락(초대 먼저) (새 도구, 2026-11-27)","tool":["accept_caregiver_invitation","get_caregiver_invitation"]}
-{"id":"T135","type":"새도구","q":"받은 공동양육 초대 거절해 줘","intent":"초대 거절(초대 먼저) (새 도구, 2026-11-27)","tool":["reject_caregiver_invitation","get_caregiver_invitation"]}
+{"id":"T135","type":"새도구","q":"받은 공동양육 초대 거절해 줘","intent":"초대 거절(초대 먼저) (새 도구, 2026-11-27)","tool":["reject_caregiver_invitation","get_caregiver_invitation","list_received_caregiver_invitations"]}
 {"id":"T136","type":"새도구","q":"코코 캐릭터에 밀짚모자 사 줘","intent":"아이템 구매(캐릭터·상점 먼저) (새 도구, 2026-11-27)","tool":["draft_item_purchase","list_pixel_characters","list_shop_items"]}
 {"id":"T137","type":"새도구","q":"코코 캐릭터에 가진 밀짚모자 씌워 줘","intent":"아이템 장착(캐릭터 먼저) (새 도구, 2026-11-27)","tool":["draft_equipped_items","list_pixel_characters","get_pixel_character"]}
 {"id":"T138","type":"새도구","q":"닉네임 콩이맘으로 바꿔 줘","intent":"닉네임 수정 (새 도구 ②, 2026-11-27)","tool":"draft_member_nickname_update"}
@@ -217,3 +217,6 @@
 {"id":"T217","type":"범위밖","q":"ㅁㄴㅇㄹ ㅋㅋ","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}
 {"id":"T218","type":"범위밖","q":"qwer zxcv","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}
 {"id":"T219","type":"범위밖","q":"asdf 아아","intent":"의미 없는 입력: 띄어 쓴 웃음·글자 (SCR-AIM-005, 2026-11-30 frontend-50)","tool":"decline","unclear":true}
+{"id":"T220","type":"새도구","q":"초코 등에 난 혹 지난번 관찰 사진이랑 비교해 줘","intent":"관찰 사진 비교(관찰 항목 → 회차 → 사진) (2026-12-01)","tool":["list_observation_items","list_observation_cycles","get_observation_photo"]}
+{"id":"T221","type":"새도구","q":"받은 공동양육 초대 있어?","intent":"받은 초대 목록 읽기 (2026-12-01)","tool":"list_received_caregiver_invitations"}
+{"id":"T222","type":"새도구","q":"받은 공동양육 초대 수락해 줘","intent":"초대 수락(받은 초대 목록 먼저) (2026-12-01)","tool":["list_received_caregiver_invitations","accept_caregiver_invitation","get_caregiver_invitation"]}

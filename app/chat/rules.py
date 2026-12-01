@@ -782,6 +782,11 @@ READ_RESULT_MAX_CHARS = 6000
 READ_TRUNCATED = "\n(결과가 길어 앞부분만 보냄)"
 # Java 공개 API 실패 : 답변 오류 대신 LLM이 화면 확인 안내
 READ_FAILED = "기록을 불러오지 못함. 앱의 해당 화면에서 확인하라고 안내한다."
+# 파일 응답 READ(관찰 사진, 2026-12-01) : tool_result의 image 블록 뒤 글
+READ_IMAGE_NOTE = (
+    "{label} {count}장(위 이미지). 크기는 사진으로 재지 않고 기록 값을 쓴다. "
+    "사진으로는 색·모양·경계·표면만 말하고 진단하지 않는다."
+)
 # 에이전트 자율성 ① (2026-11-30) : 필수 칸이 비어 Java를 부르지 않은 READ -> 번호를 읽고 다시 고르게
 READ_MISSING_ARGS = (
     "필수 칸 {fields}이 비어 불러오지 않음. 번호 칸은 이 턴에 받은 읽기 결과의 번호만 쓴다. "
