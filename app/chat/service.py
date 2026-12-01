@@ -1200,6 +1200,8 @@ class _ReadPets:
         self._pets: list[PetInfo] | None = None
         # 앞 READ 결과의 번호 칸 값이 어느 반려동물 것인지 : (칸 이름, 값) -> petSn
         self.owner: dict[tuple[str, int], int] = {}
+        # 두 아이 이상의 행에 나온 (칸 이름, 값) : 카드 반려동물을 정하지 않음
+        self.shared: set[tuple[str, int]] = set()
 
     async def pets(self) -> list[PetInfo]:
         if self._pets is None:
@@ -1213,6 +1215,27 @@ class _ReadPets:
 
     def named(self, pets: list[PetInfo]) -> list[PetInfo]:
         return named_pets(pets, self.compact)
+
+    def note_owner(self, key: str, value: int, pet_sn: int) -> None:
+        held = self.owner.get((key, value))
+        if held is not None and held != pet_sn:
+            self.shared.add((key, value))
+        self.owner[(key, value)] = pet_sn
+
+    def owner_of(self, values: dict) -> int | None:
+        """번호 칸 주인 (FN-AIM-012-04, 2026-12-01)
+        - 카드 번호 칸(petSn 빼고) 값이 이 턴 READ의 한 아이 행에서만 나왔으면 그 아이
+        - 주인이 없거나 둘 이상이면 None"""
+        found = set()
+        for name, value in values.items():
+            if not catalog.is_id(name) or not isinstance(value, int) or isinstance(value, bool):
+                continue
+            key = (name, value)
+            if key in self.shared:
+                return None
+            if key in self.owner:
+                found.add(self.owner[key])
+        return found.pop() if len(found) == 1 else None
 
     def targets(self, pets: list[PetInfo]) -> list[PetInfo]:
         """읽을 반려동물 : 문장 속 이름들 > 펫 태그 방의 그 아이 > 모든 아이"""
@@ -1375,7 +1398,8 @@ async def _read_once(
             for key, ids in catalog.seen_ids(data).items():
                 seen.setdefault(key, set()).update(ids)
                 if pet is not None:
-                    pets.owner.update({(key, value): pet.pet_sn for value in ids})
+                    for value in ids:
+                        pets.note_owner(key, value, pet.pet_sn)
             if rows is not None:
                 catalog.seen_rows(data, rows)
             text = rules.read_result_text(catalog.drop_result_fields(entry, data), limit)
@@ -1564,6 +1588,9 @@ class _Follow:
             named = self.pets.named(found)
             rejected = _rejected(card, raw, values)
             draft_pet = base.get(catalog.PET_SN) if base else None
+            if draft_pet is None:
+                # 이름 없이 고른 카드 : 번호 칸 값이 나온 아이(방 태그보다 먼저, 2026-12-01)
+                draft_pet = self.pets.owner_of(values)
             target = delete_target_text(card, values, self.rows) if is_delete(card) else None
             shown = action_card(
                 card, values, found, named, draft_pet, self.read.room_pet, rejected, target
