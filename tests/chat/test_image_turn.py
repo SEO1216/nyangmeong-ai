@@ -246,6 +246,16 @@ def test_되물음_안내에_눈_분석이_있다():
     )
 
 
+def test_가계부_영수증_고정_안내는_분석으로_이어_간다(client, java, judge, titles):
+    # 판단 LLM 안내 글이 없을 때 고정 글 : 본창 등록 안내가 아니라 expense-card 흐름 (2026-12-01)
+    judge.kind = ImageIntentKind.EXPENSE_RECEIPT
+    room = java.add_room(1, "제목", cn="안녕")
+
+    post(client, {"cnvrsCn": "가계부에 넣어줘", "aiCnvrsRoomSn": str(room)})
+
+    assert saved(java, room)[-1] == (ROLE_AI, "가계부 영수증 분석으로 이어 갈게요.")
+
+
 def test_캐릭터를_원하지만_사진이_안_맞으면_이유를_안내한다(client, java, judge, titles):
     judge.kind = ImageIntentKind.ASK
     judge.character_photo_unfit = True
