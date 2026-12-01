@@ -46,6 +46,8 @@ PET_SN = "petSn"
 PET_SNS = "petSns"
 HR_INPUT = "hrInptYn"
 YEAR_MONTH = "yearMonth"
+# CatalogTool.response : 파일 응답 도구 (2026-12-01)
+RESPONSE_FILE = "file"
 _YEAR_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
 
@@ -136,6 +138,8 @@ class CatalogTool(BaseModel):
     call: CatalogCall
     params: dict[str, CatalogParam]
     rules: list[CatalogRule] = []
+    # 응답 종류 : 파일(사진 등 바이트)을 돌려주는 도구만 "file", 그 밖(JSON)은 None (2026-12-01)
+    response: str | None = None
 
 
 class ToolCatalogResponse(BaseModel):
@@ -280,6 +284,8 @@ class CatalogEntry:
     verb: str | None = None
     # LLM 칸 -> 값 목록 칸(array + values)의 고를 수 있는 값(선언 순서)
     value_lists: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Java 응답 종류(CatalogTool.response) : "file"이면 READ 결과가 JSON이 아니라 파일
+    response: str | None = None
 
 
 @dataclass(frozen=True)
@@ -398,6 +404,24 @@ def _problem(tool: CatalogTool, prompt: ToolPrompt, source: str) -> str | None:
     return None
 
 
+# 쓰기 도구 판정 칸 (2026-11-30 자율성 ②) : Python 전용(to_java_name에 없어 Java로 안 감)
+# 뜻은 짧게, 규칙은 clients.TOOL_RULES "쓰기 실행" 한 곳. tools.parse가 꺼내 ToolCall에 둔다
+RUN_NOW = "run_now"
+THEN_MORE = "then_more"
+# 칸 설명은 짧게 : 쓰기 도구가 많아 도구 목록 토큰이 칸 수만큼 늘어남(2026-11-30 측정 +8%)
+WRITE_FLAGS = {
+    RUN_NOW: "바로 실행('쓰기 실행' 규칙)",
+    THEN_MORE: "뒤에 남은 일('쓰기 실행' 규칙)",
+}
+
+
+def _write_flags(schema: dict) -> dict:
+    props = schema.setdefault("properties", {})
+    for name, description in WRITE_FLAGS.items():
+        props[name] = {"type": "boolean", "description": description}
+    return schema
+
+
 def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
     fields: dict = {}
     to_java_name: dict[str, str] = {}
@@ -429,10 +453,11 @@ def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
     if PET_HOOKS & set(prompt.hooks) and PET_NAME not in fields:
         fields[PET_NAME] = (str | None, Field(None, description=PET_NAME_DESCRIPTION))
     model = create_model(_model_name(tool.name), **fields)
+    schema = _schema(model, codes, code_names, bounds, value_lists)
     definition = {
         "name": tool.name,
         "description": _description(prompt),
-        "input_schema": _schema(model, codes, code_names, bounds, value_lists),
+        "input_schema": schema if tool.kind == "READ" else _write_flags(schema),
     }
     rules = tuple(rule.required_if for rule in tool.rules if rule.required_if is not None)
     return CatalogEntry(
@@ -459,6 +484,7 @@ def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
         target_fields=tuple(prompt.target_fields),
         verb=prompt.verb,
         value_lists=value_lists,
+        response=tool.response,
     )
 
 
@@ -707,17 +733,14 @@ def seen_rows(data: object, rows: Rows | None = None) -> Rows:
     return rows
 
 
-def read_request(
+def _read_java(
     entry: CatalogEntry,
     values: dict,
     pet_sn: int | None,
-    seen: dict[str, set[int]] | None = None,
-    pet_sns: str | None = None,
-) -> tuple[str, dict] | tuple[str, dict, dict] | None:
-    """READ 도구 인자 -> Java 경로·query (필수 칸이 비면 None)
-    - POST READ(저장 전 확인, 2026-11-27) : 본문 칸을 셋째 값(JSON 본문)으로. 고정 값(fixed)도 넣음
-    - 번호 칸은 같은 턴 앞 READ 결과(seen)에 나온 값만 : LLM이 지어낸 번호면 그 칸을 비움
-    - pet_sns : pet_list hook이 고른 번호들(쉼표). None이면 petSns를 보내지 않는다(모든 아이)"""
+    seen: dict[str, set[int]] | None,
+    pet_sns: str | None,
+) -> dict:
+    # READ 도구 인자 -> 다시 검사한 Java 칸 (read_request·read_missing 공용)
     java = to_java(entry, values) | entry.fixed
     if pet_sn is not None and PET_SN in entry.params:
         java[PET_SN] = pet_sn
@@ -741,6 +764,38 @@ def read_request(
         elif name == YEAR_MONTH and not _YEAR_MONTH.fullmatch(str(value)):
             # Java YearMonth.parse 형식(YYYY-MM)
             del java[name]
+    return java
+
+
+def read_missing(
+    entry: CatalogEntry,
+    values: dict,
+    pet_sn: int | None,
+    seen: dict[str, set[int]] | None = None,
+    pet_sns: str | None = None,
+) -> list[str]:
+    """READ 필수 칸 중 빈 칸의 LLM 인자 이름 (에이전트 자율성 ①, LLM 칸이 없으면 Java 이름)"""
+    java = _read_java(entry, values, pet_sn, seen, pet_sns)
+    names = {java_name: name for name, java_name in entry.to_java_name.items()}
+    return [
+        names.get(name, name)
+        for name, param in entry.params.items()
+        if param.required and java.get(name) is None
+    ]
+
+
+def read_request(
+    entry: CatalogEntry,
+    values: dict,
+    pet_sn: int | None,
+    seen: dict[str, set[int]] | None = None,
+    pet_sns: str | None = None,
+) -> tuple[str, dict] | tuple[str, dict, dict] | None:
+    """READ 도구 인자 -> Java 경로·query (필수 칸이 비면 None)
+    - POST READ(저장 전 확인, 2026-11-27) : 본문 칸을 셋째 값(JSON 본문)으로. 고정 값(fixed)도 넣음
+    - 번호 칸은 같은 턴 앞 READ 결과(seen)에 나온 값만 : LLM이 지어낸 번호면 그 칸을 비움
+    - pet_sns : pet_list hook이 고른 번호들(쉼표). None이면 petSns를 보내지 않는다(모든 아이)"""
+    java = _read_java(entry, values, pet_sn, seen, pet_sns)
     if any(param.required and java.get(name) is None for name, param in entry.params.items()):
         return None
     path = entry.call.path
@@ -987,9 +1042,17 @@ def card_input(
         old, fresh = base.get(name) or [], new.get(name) or []
         first = (old[0] if old else {}) | (fresh[0] if fresh else {})
         merged[name] = [first, *old[1:]]
-    merged |= entry.fixed
+    # 고정 값 : 돌려받은 카드 값이 그 칸 코드 목록 안이면 유지(영수증 지출 OCR 입력, 2026-11-27)
+    merged |= {name: _kept_fixed(entry, name, fix, base) for name, fix in entry.fixed.items()}
     given = {roles[name] for name in usable if name in roles}
     return _keep_time(entry, merged, given, new, rows or {}, prior or {})
+
+
+def _kept_fixed(entry: CatalogEntry, name: str, value: object, base: dict) -> object:
+    kept = base.get(name)
+    param = entry.params.get(name)
+    allowed = {code.cd for code in (param.codes or ())} if param is not None else set()
+    return kept if kept is not None and kept in allowed else value
 
 
 def mapped_arrays(entry: CatalogEntry) -> list[str]:

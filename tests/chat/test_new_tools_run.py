@@ -7,7 +7,7 @@ import pytest
 
 from app.chat import catalog, rules
 from app.core.config import get_settings
-from tests.chat.fakes import fake_catalog
+from tests.chat.fakes import fake_catalog, fake_run_now
 from tests.chat.test_agent_continue import KEY, ContinueAgent, first_turn
 from tests.chat.test_messages import MessageJava
 from tests.chat.test_read_tools import FakeToolReader, use_reader
@@ -41,13 +41,19 @@ def agent_key(monkeypatch):
         "모자 하나 사 줄래?",
     ],
 )
-def test_구매_명령은_바로_실행_명령이어야_한다(text):
-    assert rules.commands_now(text)
+def test_구매_명령은_서버가_막지_않아야_한다(text):
+    # 2026-11-30 자율성 ② : 명령인지는 LLM run_now, 서버는 제안·허락 물음만 막음
+    assert not rules.asks_whether(text)
 
 
-@pytest.mark.parametrize("text", ["감사", "모자 살까?", "모자 사고 싶어", "고마워요 정말 감사"])
-def test_구매_말이_아닌_사는_명령이_아니어야_한다(text):
-    assert not rules.commands_now(text)
+@pytest.mark.parametrize("text", ["감사", "모자 사고 싶어", "고마워요 정말 감사"])
+def test_구매_말이_아닌_말은_LLM_판정이_거짓이어야_한다(text):
+    # 가짜 LLM 판정(tests/chat/fakes.py)도 구매 명령이 아님
+    assert not fake_run_now(text)
+
+
+def test_살까_물음은_서버가_막아야_한다():
+    assert rules.asks_whether("모자 살까?")
 
 
 def test_READ_뒤_구매_명령이면_카드를_바로_실행해야_한다(client, java):

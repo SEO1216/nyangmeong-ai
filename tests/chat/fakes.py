@@ -1,20 +1,141 @@
+import asyncio
 import functools
 import json
 import re
 from collections.abc import AsyncIterator
 from datetime import date
 
-from app.chat import catalog, tools
-from app.chat.clients import FOLLOW_ROUNDS, ClassifyError, ReadMore, ToolDecision, with_notes
-from app.chat.rules import RouteRow
+from app.chat import catalog, rules, tools
+from app.chat.clients import (
+    FOLLOW_ROUNDS,
+    ClassifyError,
+    ReadMore,
+    ScopeVerdict,
+    ToolDecision,
+    with_notes,
+)
 from app.core.backend import external_error
 
 TITLE_LENGTH = 30
+# service.CARDS_NOTE 앞부분 (service를 import하면 순환)
+CARDS_NOTE_HEAD = "\n\n(대화창에 아직 실행하지 않은 확인 카드가 떠 있음: "
 # 검사 수치 저장 확인 카드 (SCR-AIM-013 대화창 PDF, 2026-11-23)
 INSPECTION_TOOL = "draft_inspection_values"
 RECEIPT_TOOL = "draft_receipt_save"
 # 기본 가짜 도구 고르기가 질문으로 보는 표현
 QUESTION = re.compile(r"[?？]|뭐|왜|어떻게|알려|어때|될까|되나|나요|까요")
+
+# [가짜 쓰기 판정] 실제 도구 고르기 LLM이 쓰기 도구 인자 run_now·then_more를 채우는 것을 흉내
+# (2026-11-30 자율성 ②). 앱에서 지운 옛 문장 규칙(commands_now·agent_command·agent_pending)을
+# 테스트 쪽 가짜 LLM으로 옮김. 테스트가 raw에 두 칸을 주면 그 값을 씀
+_RUN_HA = r"(등록|수정|변경|저장|추가|기록|체크|완료|삭제|구매|지정|수락|거절|종료)"
+_RUN_EO = r"(바꿔|바꾸어|고쳐|넣어|적어|남겨|지워|없애|올려|잡아|만들어)"
+_RUN_ASK = r"(해줄래|해줄래요|해주실래요|줄래|줄래요|주실래요)"
+_RUN_HA_TAIL = rf"(해줘|해줘요|해주세요|해주라|해둬|해놔|해|해요|하자|ㄱ|{_RUN_ASK})"
+_RUN_EO_TAIL = rf"(줘|줘요|주세요|주라|둬|놔|요|{_RUN_ASK})?"
+_RUN_BUY = rf"사(줘|줘요|주세요|주라|{_RUN_ASK})"
+_RUN_NOW = re.compile(rf"(?:{_RUN_HA}{_RUN_HA_TAIL}|{_RUN_EO}{_RUN_EO_TAIL}|{_RUN_BUY}|기록)$")
+_RUN_ASKING = re.compile(rf"{_RUN_ASK}$")
+_AGENT_LINK = (
+    r"(하고|한\s*뒤|한\s*다음|하고\s*나서|그리고|고\s*나서|만들고|넣고|바꾸고|고치고|지우고|잡고)"
+)
+_AGENT_MORE = re.compile(
+    _AGENT_LINK
+    + r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었|넣어|추가|등록|기록|만들어|바꿔|수정)"
+)
+_AGENT_ASK = re.compile(_AGENT_LINK + r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었)")
+_AGENT_COMMAND = re.compile(
+    r"(기록하|등록하|추가하|수정하|변경하|삭제하|체크하|저장하|만들|넣|바꾸|고치|지우|잡)고"
+)
+_DONE_NOTE = "- 실행 완료:"
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s.!~?ㅎㅋ^]+", "", text)
+
+
+def fake_run_now(text: str) -> bool:
+    """가짜 LLM run_now : 쓰기 명령형 문장, 또는 쓰기 동사 뒤 다른 일이 이어지는 명령"""
+    compact = _compact(text)
+    command = _RUN_NOW.search(compact) is not None
+    if not command:
+        command = (
+            _AGENT_COMMAND.search(compact) is not None and _AGENT_MORE.search(text) is not None
+        )
+    if not command:
+        return False
+    return not text.rstrip().endswith("?") or _RUN_ASKING.search(compact) is not None
+
+
+def fake_then_more(text: str, executed: int) -> bool:
+    """가짜 LLM then_more : 쓰기 뒤 묻는 말이 있거나 문장의 쓰기 동사가 executed보다 많음"""
+    if _AGENT_MORE.search(text) is None:
+        return False
+    return _AGENT_ASK.search(text) is not None or rules.write_count(text) > executed
+
+
+def user_text(messages: list[dict]) -> str:
+    """도구 고르기 메시지의 회원 말 : 떠 있는 카드 알림·이어 가기 진행 기록을 뗀 마지막 회원 글"""
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        content = message["content"]
+        blocks = (
+            [content]
+            if isinstance(content, str)
+            else [
+                b.get("text", "")
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+        )
+        for block in blocks:
+            text = said_text(block).split(rules.AGENT_NOTES_HEAD, 1)[0].strip()
+            if text:
+                return text
+    return ""
+
+
+def _executed(messages: list[dict]) -> int:
+    # 이어 가기 진행 기록의 실행 완료 줄 + 이 턴 회원 글 뒤 이미 고른 쓰기 도구 수
+    done = 0
+    picked = 0
+    for message in messages:
+        content = message.get("content")
+        texts = (
+            [content]
+            if isinstance(content, str)
+            else [
+                b.get("text", "")
+                for b in content or []
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+        )
+        done += sum(text.count(_DONE_NOTE) for text in texts)
+        if message.get("role") == "assistant" and isinstance(content, (list, tuple)):
+            picked += sum(
+                1
+                for b in content
+                if isinstance(b, dict)
+                and b.get("type") == "tool_use"
+                and tools.card_entry(b.get("name")) is not None
+            )
+    return done + picked
+
+
+def judged_raw(name: str | None, raw: dict, messages: list[dict]) -> dict:
+    """쓰기 도구 원 인자에 가짜 LLM 판정 칸을 채움(테스트가 준 값이 있으면 그대로)"""
+    if name is None or tools.card_entry(name) is None:
+        return raw
+    if catalog.RUN_NOW in raw and catalog.THEN_MORE in raw:
+        return raw
+    text = user_text(messages)
+    executed = _executed(messages) + 1
+    return {
+        catalog.RUN_NOW: fake_run_now(text),
+        catalog.THEN_MORE: fake_then_more(text, executed),
+        **raw,
+    }
 
 
 class FakeTitleGenerator:
@@ -61,6 +182,14 @@ class FakeToolAgent:
         follow_tool: str | None = None,
         follow_raw: dict | None = None,
         follows: tuple[tuple[str, dict], ...] = (),
+        scope_out: bool = False,
+        scope_message: str | None = None,
+        scope_fail: bool = False,
+        scope_delay: float = 0,
+        scope_unclear: bool = False,
+        card_reply: str | list[str | None] | None = None,
+        card_delay: float = 0,
+        card_echo: bool = True,
     ) -> None:
         self.tool = tool
         self.raw = raw or {}
@@ -70,23 +199,39 @@ class FakeToolAgent:
         self.follow_tool = follow_tool
         self.follow_raw = follow_raw or {}
         self.follows = ((follow_tool, self.follow_raw),) if follow_tool is not None else follows
-        self.decides: list[tuple[list[dict], date, RouteRow | None]] = []
+        self.decides: list[tuple[list[dict], date]] = []
         self.results: list[str | None] = []
         # 이어 가기(agent-continue)로 받은 진행 기록
         self.resumes: list[str] = []
+        # 바로 답 범위 판정(③) : 기본은 범위 안. scope_out이면 범위 밖, scope_fail이면 장애(None)
+        self.scope_out = scope_out
+        self.scope_message = scope_message
+        self.scope_fail = scope_fail
+        self.scope_delay = scope_delay
+        # 뜻 모를 입력(SCR-AIM-005) : scope_unclear면 unclear 판정
+        self.scope_unclear = scope_unclear
+        self.scopes: list[list[dict]] = []
+        # 쓰기 카드 글(⑤) : card_reply가 없으면 초안을 그대로 돌려줌(card_echo).
+        # 받은 (초안, 카드, 바로 실행) 기록. 목록이면 부를 때마다 차례로(다시 쓰기, 2026-11-30).
+        # card_echo=False면 장애(None)
+        self.card_reply = card_reply
+        self.card_echo = card_echo
+        self.card_delay = card_delay
+        self.card_texts: list[tuple[str, list[dict], bool]] = []
+        # 받은 지시(note) : None이면 카드 글 기본 지시 (추가-2)
+        self.card_notes: list[str | None] = []
 
-    async def decide(
-        self, messages: list[dict], max_tokens: int, today: date, hint: RouteRow | None = None
-    ) -> ToolDecision:
-        self.decides.append((messages, today, hint))
+    async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
+        self.decides.append((messages, today))
         if self.fail:
             raise ClassifyError("api_error")
         if self.texts is not None:
             return ToolDecision(text=_chunks(self.texts))
         if self.tool is None:
             return ToolDecision()
-        use = {"type": "tool_use", "id": "toolu_1", "name": self.tool, "input": self.raw}
-        return ToolDecision(call=tools.parse(self.tool, self.raw, "toolu_1"), content=(use,))
+        raw = judged_raw(self.tool, self.raw, messages)
+        use = {"type": "tool_use", "id": "toolu_1", "name": self.tool, "input": raw}
+        return ToolDecision(call=tools.parse(self.tool, raw, "toolu_1"), content=(use,))
 
     async def answer(
         self,
@@ -100,13 +245,43 @@ class FakeToolAgent:
         self.results.append(result)
         if follow is not None:
             for round_no, (name, raw) in enumerate(self.follows[:FOLLOW_ROUNDS], start=2):
-                call = tools.parse(name, raw, f"toolu_{round_no}")
+                call = tools.parse(name, judged_raw(name, raw, messages), f"toolu_{round_no}")
                 second = await follow(call)
                 self.results.append(second)
                 if not isinstance(second, ReadMore):
                     break
         for chunk in self.answer_chunks:
             yield chunk
+
+    async def scope(self, messages: list[dict]) -> ScopeVerdict | None:
+        self.scopes.append(messages)
+        if self.scope_delay:
+            await asyncio.sleep(self.scope_delay)
+        if self.scope_fail:
+            return None
+        if self.scope_unclear:
+            return ScopeVerdict(False, self.scope_message, unclear=True)
+        if self.scope_out:
+            return ScopeVerdict(False, self.scope_message)
+        return ScopeVerdict(True)
+
+    async def card_text(
+        self,
+        messages: list[dict],
+        draft: str,
+        cards: list[dict],
+        run: bool,
+        note: str | None = None,
+    ) -> str | None:
+        self.card_texts.append((draft, cards, run))
+        self.card_notes.append(note)
+        if self.card_delay:
+            await asyncio.sleep(self.card_delay)
+        if isinstance(self.card_reply, list):
+            return self.card_reply.pop(0) if self.card_reply else None
+        if self.card_reply is None and self.card_echo:
+            return draft
+        return self.card_reply
 
     async def resume(
         self, messages: list[dict], notes: str, max_tokens: int, today: date
@@ -116,26 +291,55 @@ class FakeToolAgent:
         return await self.decide(with_notes(messages, notes), max_tokens, today)
 
 
+class FakeCardReplyAgent(FakeToolAgent):
+    """[가짜 카드 확인·취소 고르기] 카드가 떠 있는 턴 (2026-11-28 run_card·drop_card)
+    - 마지막 회원 말이 확인 말(동사 확인 말 포함)이면 run_card, 취소 말이면 drop_card
+    - 그 밖 : 도구도 글도 없음(폴백)"""
+
+    async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
+        self.decides.append((messages, today))
+        return card_reply(said_text(messages[-1]["content"]))
+
+
+def said_text(content: str) -> str:
+    # 도구 고르기 마지막 메시지에서 서버가 붙인 떠 있는 카드 알림을 뗀 회원 말
+    return content.split(CARDS_NOTE_HEAD, 1)[0]
+
+
+def card_reply(text: str) -> ToolDecision:
+    # 확인 말(동사 확인 말 포함)이면 run_card, 취소 말이면 drop_card, 그 밖은 도구 없음
+    reply = rules.action_reply_kind(text)
+    said = rules.says_card_verb(text) or rules.says_delete(text) or rules.says_proceed(text)
+    if reply == rules.ACTION_CANCEL:
+        name = tools.DROP_CARD
+    elif reply == rules.ACTION_CONFIRM or said:
+        name = tools.RUN_CARD
+    else:
+        return ToolDecision()
+    use = {"type": "tool_use", "id": "toolu_1", "name": name, "input": {}}
+    return ToolDecision(call=tools.parse(name, {}, "toolu_1"), content=(use,))
+
+
 class FakeBasicToolAgent(FakeToolAgent):
     """[기본 가짜 도구 고르기] 테스트가 따로 끼우지 않을 때
-    - 키워드에 걸린(hint) 질문꼴이 아닌 글 : 그 화면으로 navigate
+    - 키워드에 걸린(rules.match_route) 질문꼴이 아닌 글 : 그 화면으로 navigate
     - 질문꼴 글 : 받은 컨텍스트 크기를 알리는 고정 글로 바로 답(몇 조각)
     - 그 밖 : 도구도 글도 없음(폴백)"""
 
-    async def decide(
-        self, messages: list[dict], max_tokens: int, today: date, hint: RouteRow | None = None
-    ) -> ToolDecision:
-        self.decides.append((messages, today, hint))
+    async def decide(self, messages: list[dict], max_tokens: int, today: date) -> ToolDecision:
+        self.decides.append((messages, today))
         if self.fail:
             raise ClassifyError("api_error")
-        text = messages[-1]["content"]
-        if hint is not None and not QUESTION.search(text):
-            raw = {"screen_num": hint.no}
+        text = said_text(messages[-1]["content"])
+        row = rules.match_route(text)
+        if row is not None and not QUESTION.search(text):
+            raw = {"screen_num": row.no}
             use = {"type": "tool_use", "id": "toolu_1", "name": tools.NAVIGATE, "input": raw}
             return ToolDecision(call=tools.parse(tools.NAVIGATE, raw, "toolu_1"), content=(use,))
         if QUESTION.search(text):
             return ToolDecision(text=self.reply(messages, max_tokens))
-        return ToolDecision()
+        # 확인·취소 말 : 카드가 떠 있으면 실행·버리기(2026-11-28), 없으면 서버가 폴백
+        return card_reply(text)
 
     def reply(self, messages: list[dict], max_tokens: int) -> AsyncIterator[str]:
         # 바로 답 글 : 테스트가 조각·실패를 바꿀 때 덮어씀

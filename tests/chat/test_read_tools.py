@@ -6,7 +6,7 @@ import httpx2
 import pytest
 
 from app.chat import repository, rules, tools
-from app.chat.clients import AnthropicToolAgent, ToolDecision
+from app.chat.clients import AnthropicToolAgent, ToolDecision, ToolFailed
 from app.chat.repository import JavaToolReader
 from app.chat.service import DISCLAIMER, READ_MAX_PETS, READ_NO_PET, READ_PET_ASK
 from app.core.backend import external_error
@@ -474,7 +474,8 @@ def test_앞_결과에_없는_번호면_Java를_부르지_않고_불러오지_�
     events(send(client, room, "마지막 검진 자세히 알려 줘"))
 
     assert reader.calls == [("/api/pets/1/checkups", {})]
-    assert agent.results[1] == rules.READ_FAILED
+    assert agent.results[1] == rules.READ_MISSING_ARGS.format(fields="ckup_rcd_sn")
+    assert isinstance(agent.results[1], ToolFailed)
 
 
 def test_첫_도구가_앞_결과_없이_번호를_넣으면_Java를_부르지_않아야_한다(client, java):
@@ -485,7 +486,8 @@ def test_첫_도구가_앞_결과_없이_번호를_넣으면_Java를_부르지_�
     events(send(client, room, "7번 검진 알려 줘"))
 
     assert reader.calls == []
-    assert agent.results == [rules.READ_FAILED]
+    assert agent.results == [rules.READ_MISSING_ARGS.format(fields="ckup_rcd_sn")]
+    assert isinstance(agent.results[0], ToolFailed)
 
 
 def test_선택_번호_칸도_앞_결과에_없으면_조건에서_빼야_한다(client, java):
@@ -689,7 +691,8 @@ def test_연월_형식이_틀리면_필수_칸이_비어_Java를_부르지_않�
     events(send(client, room, "이번 달 한도 넘었어?"))
 
     assert reader.calls == []
-    assert agent.results == [rules.READ_FAILED]
+    assert agent.results == [rules.READ_MISSING_ARGS.format(fields="year_month")]
+    assert isinstance(agent.results[0], ToolFailed)
 
 
 def test_지출_통계는_날짜별_days를_빼고_LLM에_넘겨야_한다(client, java):
@@ -1012,7 +1015,8 @@ def test_글_상세는_앞_글_목록에_없는_번호면_Java를_부르지_않�
     events(send(client, room, "최근 글 내용 알려 줘"))
 
     assert reader.calls == [("/api/posts", {})]
-    assert agent.results[1] == rules.READ_FAILED
+    assert agent.results[1] == rules.READ_MISSING_ARGS.format(fields="pst_sn")
+    assert isinstance(agent.results[1], ToolFailed)
 
 
 def test_글_상세는_앞_글_목록의_번호로_불러야_한다(client, java):

@@ -29,7 +29,7 @@ EMPTY = "-"
 TEXT_TAGS: dict[str, tuple[str, ...]] = {
     "fallback": ("FALLBACK_MESSAGE",),
     "out_of_scope": ("OUT_OF_SCOPE_MESSAGE",),
-    "error": ("ANSWER_ERROR_MESSAGE",),
+    "error": ("ANSWER_ERROR_MESSAGE", "ACTION_RETRY_MESSAGE"),
     "pet_ask": ("READ_PET_ASK",),
     "no_pet": ("READ_NO_PET",),
     # 문장에 쓴 이름이 목록에 없음(2026-11-26 추가-2). LLM에 주는 글 둘은 그 자리에서 태그(tag)
@@ -57,7 +57,7 @@ TEXT_TAGS: dict[str, tuple[str, ...]] = {
     ),
     "same_pet": ("ACTION_ASK_SAME_PET", "ACTION_ASK_SAME_PET_CHIP"),
     # 프로그래밍식 도구 호출 : 코드에 주는 tool_result 글이라 그 자리에서 태그(tag)
-    "code_refused": ("CODE_NOT_READ",),
+    "code_refused": ("CODE_NOT_READ", "CODE_NO_FILE"),
     "code_limit": ("CODE_LIMIT",),
     "action_failed": (
         "ACTION_FAILED_MESSAGE",
@@ -72,6 +72,17 @@ QUIET = frozenset(
     {
         "DEFAULT_TITLE",
         "DISCLAIMER",
+        # LLM 글 지시(2026-11-30 추가-2) : 회원에게 보이는 글이 아님
+        "CARD_GUIDE_NOTE",
+        "CARD_ASK_FREE_NOTE",
+        "CARD_ASK_MISSING_NOTE",
+        "CARD_RETRY_NOTE",
+        "CARD_ASK_NOTE",
+        "CARD_RUN_NOTE",
+        "CARD_ANALYSIS_NOTE",
+        # 카드 없는 취소·확인 말 안내 초안과 그 지시 (2026-12-01)
+        "NO_CARD_MESSAGE",
+        "NO_CARD_NOTE",
         # 카드 요약 글 조각(값 목록 빈 칸·지출 조건 삭제의 공용 지출, 2026-11-27)
         "VALUE_LIST_EMPTY",
         "COMMON_EXPENSE",
@@ -80,7 +91,6 @@ QUIET = frozenset(
         "ROUTE_EMPTY_MESSAGE",
         "ACTION_SHOWN",
         "ACTION_RUN_SHOWN",
-        "ACTION_ASK_TEMPLATE",
         "PET_LABEL",
         "ACTION_ASK_CONFIRM",
         "ACTION_EXECUTE_MESSAGE",
@@ -98,6 +108,8 @@ QUIET = frozenset(
         "ACTION_VERB_DELETE",
         "ACTION_ASK_DELETE",
         "ACTION_DELETE_CONFIRM",
+        "ACTION_ASK_DELETE_VERB",
+        "CARDS_NOTE",
         "SUMMARY_PREFIX",
         "SUMMARY_SUFFIX",
         "DUPLICATE_NOTICE",
@@ -111,7 +123,8 @@ QUIET = frozenset(
         "PDF_MARK",
         "PDF_TITLE",
         "CHARACTER_PHOTO_UNFIT_MESSAGE",
-        "RECEIPT_ASK",
+        "EXPENSE_PREFIX",
+        "EXPENSE_NO_TOOL",
         "RECEIPT_NEEDS_FORM",
         "RECEIPT_NO_TOOL",
         "RECEIPT_DRUGS_SKIPPED",
@@ -121,7 +134,7 @@ QUIET = frozenset(
         "CHECKUP_PREFIX",
         "CHECKUP_COUNT",
         "CHECKUP_EMPTY",
-        "CHECKUP_ASK",
+        "CHECKUP_PET_COUNT",
         "CHECKUP_MORE_ROWS",
         "CHECKUP_SKIPPED",
         "CHECKUP_EXCLUDED",
@@ -157,6 +170,8 @@ CODE_ROUNDS = "code_rounds"
 RUN_NOW = "run_now"
 # 에이전트 루프 : 한 턴 도구 상한(TOOL_LIMIT)에 걸림 (docs/design/agent.md 3절)
 AGENT_LIMIT = "agent_limit"
+# 에이전트 자율성 ① : 새 읽기 결과 없이 같은 도구·같은 인자를 다시 골라 실패 -> 루프 끊음
+AGENT_RETRY_REPEAT = "agent_retry_repeat"
 
 # 재요청 말 : 앞이 "아니", 또는 띄어쓰기를 뺀 글에 이 말
 RETRY_HEAD = "아니"

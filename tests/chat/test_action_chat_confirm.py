@@ -8,8 +8,9 @@ from app.chat import rules
 from app.chat.service import (
     ACTION_DROP_MESSAGE,
     ACTION_EXECUTE_MESSAGE,
+    hide_card_lines,
 )
-from tests.chat.fakes import FakeToolAgent
+from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent
 from tests.chat.test_action import send
 from tests.chat.test_messages import MessageJava, events
 from tests.chat.test_register import CHOCO, TODAY
@@ -78,11 +79,11 @@ def test_카드_턴은_요약과_확인_말_안내를_저장한다(client, java)
     done = done_of(send(client, room, "초코 오늘 8시 반 체중 4.2kg 기록할까?"))
 
     text = done["message"]["cnvrsCn"]
-    assert text.startswith("이렇게 할까요?\n초코 건강 일지 기록 — 체중 · 09-29(화) 08:30 · 4.2")
+    assert text.startswith("초코 건강 일지 기록 — 체중 · 09-29(화) 08:30 · 4.2")
     assert "'등록해 줘'" in text
     assert done["action"]["tool"] == HEALTH
     assert done["execute"] is False
-    assert java.ai_messages(room)[-1]["cnvrsCn"] == text
+    assert hide_card_lines(java.ai_messages(room)[-1]["cnvrsCn"]) == text
 
 
 def test_빈_칸이_있는_카드_턴은_빈_칸을_말로_묻는다(client, java):
@@ -97,13 +98,13 @@ def test_빈_칸이_있는_카드_턴은_빈_칸을_말로_묻는다(client, jav
 
 
 def test_확인_말은_LLM_없이_실행을_지시한다(client, java):
-    agent = FakeToolAgent(fail=True)
+    agent = FakeCardReplyAgent()
     use_agent(client, agent)
     room = room_of(client, java, pet_sn=CHOCO)
 
     done = done_of(send(client, room, "등록해 줘", action={"tool": HEALTH, "input": FULL}))
 
-    assert agent.decides == []
+    assert len(agent.decides) == 1
     assert done["execute"] is True
     assert done["message"]["cnvrsCn"] == ACTION_EXECUTE_MESSAGE
     assert done["action"]["input"] == FULL
@@ -112,7 +113,7 @@ def test_확인_말은_LLM_없이_실행을_지시한다(client, java):
 
 
 def test_빈_칸이_남은_카드에_확인_말이면_실행하지_않고_빈_칸을_묻는다(client, java):
-    use_agent(client, FakeToolAgent(fail=True))
+    use_agent(client, FakeCardReplyAgent())
     room = room_of(client, java, pet_sn=CHOCO)
     prior = {"tool": HEALTH, "input": {k: v for k, v in FULL.items() if k != "rcdDt"}}
 
@@ -124,16 +125,19 @@ def test_빈_칸이_남은_카드에_확인_말이면_실행하지_않고_빈_�
 
 
 def test_취소_말은_카드_없이_끝낸다(client, java):
-    agent = FakeToolAgent(fail=True)
+    agent = FakeCardReplyAgent()
     use_agent(client, agent)
     room = room_of(client, java, pet_sn=CHOCO)
 
     done = done_of(send(client, room, "아니 취소해", action={"tool": HEALTH, "input": FULL}))
 
-    assert agent.decides == []
+    assert len(agent.decides) == 1
     assert done["action"] is None
     assert done["execute"] is False
-    assert done["message"]["cnvrsCn"] == ACTION_DROP_MESSAGE
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == ACTION_DROP_MESSAGE
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_돌려받은_카드가_없으면_확인_말도_지금_흐름이다(client, java):
@@ -167,21 +171,24 @@ PET_FULL = {"petSn": CHOCO, "goalBdwg": 4}
 
 
 def test_수정_카드에_수정해_줘면_실행을_지시하고_수정할게요를_저장한다(client, java):
-    agent = FakeToolAgent(fail=True)
+    agent = FakeCardReplyAgent()
     use_agent(client, agent)
     room = room_of(client, java, pet_sn=CHOCO)
 
     done = done_of(send(client, room, "수정해 줘", action={"tool": PET_UPDATE, "input": PET_FULL}))
 
-    assert agent.decides == []
+    assert len(agent.decides) == 1
     assert done["execute"] is True
     assert done["message"]["cnvrsCn"] == "수정할게요."
 
 
 def test_수정_카드에_취소_말이면_수정하지_않았어요를_저장한다(client, java):
-    use_agent(client, FakeToolAgent(fail=True))
+    use_agent(client, FakeCardReplyAgent())
     room = room_of(client, java, pet_sn=CHOCO)
 
     done = done_of(send(client, room, "아니", action={"tool": PET_UPDATE, "input": PET_FULL}))
 
-    assert done["message"]["cnvrsCn"] == "수정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "수정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)

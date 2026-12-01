@@ -14,8 +14,9 @@ from app.chat.service import (
     ACTION_DROP_MESSAGE,
     ACTION_EXECUTE_MESSAGE,
     ACTION_MAX_CARDS,
+    hide_card_lines,
 )
-from tests.chat.fakes import FakeToolAgent
+from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent, judged_raw
 from tests.chat.test_action import AJAX, send
 from tests.chat.test_messages import MessageJava, events
 from tests.chat.test_register import CHOCO, TODAY
@@ -54,8 +55,8 @@ class SequenceAgent(FakeToolAgent):
         super().__init__()
         self.picks = picks
 
-    async def decide(self, messages, max_tokens, today, hint=None) -> ToolDecision:
-        self.decides.append((messages, today, hint))
+    async def decide(self, messages, max_tokens, today) -> ToolDecision:
+        self.decides.append((messages, today))
         no = len(self.decides)
         pick = self.picks[no - 1] if no <= len(self.picks) else None
         if pick is None:
@@ -63,6 +64,7 @@ class SequenceAgent(FakeToolAgent):
         if isinstance(pick, str):
             return ToolDecision(text=_chunks((pick, " 더 씀")))
         name, raw = pick
+        raw = judged_raw(name, raw, messages)
         use = {"type": "tool_use", "id": f"toolu_{no}", "name": name, "input": raw}
         return ToolDecision(call=tools.parse(name, raw, f"toolu_{no}"), content=(use,))
 
@@ -125,11 +127,10 @@ def test_이어_주는_말이_있으면_남은_쓰기_도구를_이어_골라_�
     assert done["execute"] is False
     text = done["message"]["cnvrsCn"]
     lines = text.split("\n")
-    assert lines[0] == "이렇게 할까요?"
-    assert lines[1].startswith("1. 초코 건강 일지 기록 — 체중")
-    assert lines[2].startswith("2. 초코 일정 등록 — 병원")
-    assert "'등록해 줘'" in lines[3]
-    assert java.ai_messages(room)[-1]["cnvrsCn"] == text
+    assert lines[0].startswith("1. 초코 건강 일지 기록 — 체중")
+    assert lines[1].startswith("2. 초코 일정 등록 — 병원")
+    assert "'등록해 줘'" in lines[2]
+    assert hide_card_lines(java.ai_messages(room)[-1]["cnvrsCn"]) == text
     # 두 번째 고르기 : 첫 카드 도구에 이어 고르기 결과를 돌려줌, 세 번째에서 도구 없음으로 끝
     assert len(agent.decides) == 3
     result = agent.decides[1][0][-1]["content"][0]
@@ -145,7 +146,7 @@ def test_이어_주는_말이_없으면_LLM_한_번에_카드_하나다(client, 
 
     assert len(agent.decides) == 1
     assert [card["tool"] for card in done["actions"]] == [HEALTH]
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?\n초코 건강 일지 기록 — 체중")
+    assert done["message"]["cnvrsCn"].startswith("초코 건강 일지 기록 — 체중")
 
 
 def test_같은_쓰기_도구를_두_번_고르면_카드는_하나다(client, java):
@@ -194,12 +195,12 @@ def test_이어_고르기에서_쓰기_아닌_도구면_멈춘다(client, java):
 
 def test_카드_여럿에_확인_말이면_모두_실행을_지시한다(client, java):
     room, first = two_cards(client, java)
-    agent = SequenceAgent()
+    agent = FakeCardReplyAgent()
     use_agent(client, agent)
 
     done = done_of(send_actions(client, room, "등록해 줘", returned(first)))
 
-    assert agent.decides == []
+    assert len(agent.decides) == 1
     assert done["execute"] is True
     assert done["message"]["cnvrsCn"] == ACTION_EXECUTE_MESSAGE
     assert returned(done) == returned(first)
@@ -210,7 +211,7 @@ def test_빈_칸이_남은_카드가_있으면_실행하지_않고_그_카드_�
     room, first = two_cards(client, java)
     cards = returned(first)
     cards[1]["input"] = {k: v for k, v in cards[1]["input"].items() if k != "schdlKndCd"}
-    use_agent(client, SequenceAgent())
+    use_agent(client, FakeCardReplyAgent())
 
     done = done_of(send_actions(client, room, "응", cards))
 
@@ -225,15 +226,18 @@ def test_빈_칸이_남은_카드가_있으면_실행하지_않고_그_카드_�
 
 def test_카드_여럿에_취소_말이면_모두_버린다(client, java):
     room, first = two_cards(client, java)
-    agent = SequenceAgent()
+    agent = FakeCardReplyAgent()
     use_agent(client, agent)
 
     done = done_of(send_actions(client, room, "아니 취소해", returned(first)))
 
-    assert agent.decides == []
+    assert len(agent.decides) == 1
     assert done["actions"] is None
     assert done["action"] is None
-    assert done["message"]["cnvrsCn"] == ACTION_DROP_MESSAGE
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == ACTION_DROP_MESSAGE
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_한_카드만_고치면_나머지_카드는_그대로_돌려준다(client, java):
@@ -248,7 +252,7 @@ def test_한_카드만_고치면_나머지_카드는_그대로_돌려준다(clie
     assert after[0] == before[0]
     assert after[1]["input"] != before[1]["input"]
     assert "16:00" in str(after[1]["input"])
-    assert done["message"]["cnvrsCn"].startswith("이렇게 할까요?\n1. ")
+    assert done["message"]["cnvrsCn"].startswith("1. ")
 
 
 def test_목록에_없는_쓰기_도구를_고르면_새_목록이다(client, java):

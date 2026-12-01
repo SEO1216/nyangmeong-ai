@@ -1,7 +1,7 @@
 import pytest
 
 from app.chat import rules
-from app.chat.service import ACTION_SHOWN
+from app.chat.service import ACTION_SHOWN, DISCLAIMER
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import FakeToolAgent
 from tests.chat.test_messages import MessageJava, deltas, events, names
@@ -47,7 +47,7 @@ def weight_agent(**raw) -> FakeToolAgent:
 
 
 def test_건강_일지_요청은_ACTION_카드에_Java_칸과_검증한_값을_실어야_한다(client, java):
-    agent = use_agent(client, weight_agent(rcd_tm="08:30"))
+    use_agent(client, weight_agent(rcd_tm="08:30"))
     room = room_of(client, java)
 
     evs = events(send(client, room, "초코 오늘 아침 8시 반 체중 4.2kg 기록할까?"))
@@ -80,9 +80,9 @@ def test_건강_일지_요청은_ACTION_카드에_Java_칸과_검증한_값을_�
     assert action["params"]["petSn"]["in"] == "path"
     assert {"field": "rcdNvl", "when": "dailyRcdIdctCd", "equals": WEIGHT} in action["rules"]
     assert evs[1][1]["card"] is None
-    assert evs[1][1]["message"]["cnvrsCn"].startswith("이렇게 할까요?")  # 2026-11-13 채팅으로 확인
+    # 2026-11-13 채팅으로 확인, 2026-11-30 추가-1 "이렇게 할까요?" 틀 없앰
+    assert evs[1][1]["message"]["cnvrsCn"].startswith("초코 건강 일지 기록 — 체중")
     assert len(java.ai_messages(room)) == 1
-    assert agent.decides[0][2] == rules.match_route("초코 오늘 아침 8시 반 체중 4.2kg 기록할까?")
 
 
 def test_월_지출_한도_요청은_반려동물_없이_ACTION_카드여야_한다(client, java):
@@ -236,7 +236,10 @@ def test_케어_목록을_읽은_뒤_고른_완료_체크는_목록에_나온_�
     assert action["input"] == {"petSn": CHOCO} | expected
     assert action["missing"] == ([] if expected else ["careArtclSn"])
     # 케어 항목 조회는 고지 READ가 아님(2026-11-11, 도구 notice)
-    assert deltas(evs) == "안내서대로 답할게요."
+    # 2026-11-30 추가-2 : 가짜 답 글에 카드 값·확인 말이 없어 고정 카드 글을 덧붙임
+    text = deltas(evs)
+    assert text.startswith("안내서대로 답할게요.\n\n초코 케어 완료 체크")
+    assert DISCLAIMER not in text
 
 
 def test_읽기만_한_답변에는_확인_카드가_없어야_한다(client, java):
@@ -268,14 +271,14 @@ def test_기존_등록_도구도_ACTION_카드여야_한다(client, java, tool):
 # 추가-1 : 키워드에 걸린 문장도 도구 고르기
 
 
-def test_키워드에_걸린_질문꼴_아닌_문장도_힌트와_함께_도구_고르기를_불러야_한다(client, java):
+def test_키워드에_걸린_질문꼴_아닌_문장도_도구_고르기를_불러야_한다(client, java):
     agent = use_agent(client, FakeToolAgent("draft_expense_limit", {"mm_expnd_lim_amt": 300000}))
     room = room_of(client, java)
 
     evs = events(send(client, room, "이번 달 지출 한도 30만원으로 해줘"))
 
     assert evs[0][1]["kind"] == "ACTION"
-    assert agent.decides[0][2] == rules.match_route("이번 달 지출 한도 30만원으로 해줘")
+    assert agent.decides
 
 
 def test_키워드에_걸린_문장은_도구_고르기가_실패하면_그_행으로_이동해야_한다(client, java):

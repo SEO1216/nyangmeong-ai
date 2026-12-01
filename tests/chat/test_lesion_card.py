@@ -8,7 +8,7 @@ import pytest
 
 from app.chat import catalog, rules, tools
 from app.chat.schemas import ROLE_AI
-from app.chat.service import ACTION_ASK_CONFIRM, LESION_NO_TOOL
+from app.chat.service import ACTION_ASK_CONFIRM, LESION_NO_TOOL, hide_card_lines
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import fake_catalog, fake_catalog_json
 from tests.chat.test_messages import MessageJava
@@ -62,7 +62,7 @@ def analyzed(kind: str = "SKIN", **extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 def test_피부_판정이면_요약을_저장하고_부위를_비운_관찰_항목_카드를_준다(client, java):
@@ -90,7 +90,9 @@ def test_피부_판정이면_요약을_저장하고_부위를_비운_관찰_항�
     assert text.startswith("피부 분석 — 진료 권장\n- 탈모 (확신도 높음)\n- 비듬 (확신도 보통)\n")
     assert "털이 빠진 곳을 사진으로 남겨 두세요." in text
     assert NOTICE in text
-    assert "초코의 지속 관찰 항목으로 남길까요?" in text
+    # 2026-11-30 자율성 ② : 물음 틀 문장 대신 알림
+    assert "초코의 지속 관찰 항목으로 남기면 분석한 사진도 함께 저장해요." in text
+    assert "남길까요?" not in text
     assert "file" not in text
     assert "부위" in text.splitlines()[-1]
     assert saved(java, room) == [(ROLE_AI, text)]

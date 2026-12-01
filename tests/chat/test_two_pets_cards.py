@@ -8,7 +8,7 @@ import pytest
 from app.chat import rules, tools
 from app.chat.repository import PetInfo
 from app.chat.service import ACTION_EXECUTE_MESSAGE, _pet_groups, named_pets
-from tests.chat.fakes import FakeToolAgent
+from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent
 from tests.chat.test_action import WEIGHT, send
 from tests.chat.test_action_multi import done_of, returned, send_actions
 from tests.chat.test_messages import MessageJava
@@ -58,8 +58,8 @@ def test_다른_이름이_둘이면_이름마다_같은_값의_카드를_한_장
     assert all(card["missing"] == [] for card in cards)
     assert done["action"] == cards[0]
     lines = done["message"]["cnvrsCn"].split("\n")
-    assert lines[1].startswith("1. 봄이 건강 일지 기록 — ")
-    assert lines[2].startswith("2. 누리 건강 일지 기록 — ")
+    assert lines[0].startswith("1. 봄이 건강 일지 기록 — ")
+    assert lines[1].startswith("2. 누리 건강 일지 기록 — ")
 
 
 def test_이름이_넷이면_나누지_않고_한_장에_말한_아이들_칩이어야_한다(client, java):
@@ -91,7 +91,7 @@ def test_한쪽_이름이_같은_이름_둘이면_그_카드만_칩이어야_한
 
 def test_확인_말이면_나눈_카드_모두_실행을_지시해야_한다(client, java):
     room, done = two_cards(client, java)
-    use_agent(client, FakeToolAgent(fail=True))
+    use_agent(client, FakeCardReplyAgent())
 
     confirm = done_of(send_actions(client, room, "등록해 줘", returned(done)))
 

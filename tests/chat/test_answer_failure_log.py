@@ -13,7 +13,13 @@ import httpx2
 import pytest
 
 from app.chat import service
-from app.chat.clients import AnswerError, AnthropicToolAgent, ClassifyError, ToolDecision
+from app.chat.clients import (
+    AnswerError,
+    AnthropicToolAgent,
+    ClassifyError,
+    ScopeVerdict,
+    ToolDecision,
+)
 from app.chat.schemas import ROLE_USER, ConversationMessage
 from app.core.backend import BackendError, external_error
 from app.core.response import AppError
@@ -214,9 +220,13 @@ def test_반려동물_목록_실패는_대화창에서_error와_두_줄이어야
 
 
 class _SlowAgent:
-    async def decide(self, messages, max_tokens, today, hint=None) -> ToolDecision:
+    async def decide(self, messages, max_tokens, today) -> ToolDecision:
         await asyncio.sleep(1)
         return ToolDecision()
+
+    async def scope(self, messages) -> ScopeVerdict:
+        # 바로 답 범위 판정(④ 고르기와 함께 띄움) : 늘 범위 안
+        return ScopeVerdict(True)
 
 
 def _judge(text: str) -> object:

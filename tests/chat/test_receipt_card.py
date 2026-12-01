@@ -12,12 +12,19 @@ from app.chat.service import (
     RECEIPT_CHECK_FAILED,
     RECEIPT_NEEDS_FORM,
     RECEIPT_NO_TOOL,
+    hide_card_lines,
     receipt_rows,
     split_discount,
 )
 from app.core.response import AppError
 from tests.chat.conftest import AJAX
-from tests.chat.fakes import RECEIPT_TOOL, FakeToolAgent, fake_catalog, fake_catalog_json
+from tests.chat.fakes import (
+    RECEIPT_TOOL,
+    FakeCardReplyAgent,
+    FakeToolAgent,
+    fake_catalog,
+    fake_catalog_json,
+)
 from tests.chat.test_action import send
 from tests.chat.test_messages import MessageJava, events
 from tests.chat.test_register import CHOCO, MUNG, TODAY
@@ -122,7 +129,7 @@ def recognized(ocr: dict = NO_SECTION, **extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 # 카드 값 규칙 (receiptUtils.js와 같음)
@@ -185,7 +192,9 @@ def test_구역_없는_영수증은_한_줄에_전부_싣고_검진_종류만_�
     assert action["missing"] == ["pets[0].ckupTypeCd"]
     assert data["noCardReason"] is None
     text = data["messages"][0]["cnvrsCn"]
-    assert text.startswith("영수증 분석 — 메이 동물병원, 9월 28일, 44,000원\n이렇게 저장할까요?")
+    # 2026-11-30 자율성 ② : 틀 문장 없이 요약 줄 다음 바로 항목 줄
+    assert text.startswith("영수증 분석 — 메이 동물병원, 9월 28일, 44,000원\n- 초코 · 44,000원")
+    assert "할까요?" not in text
     assert "- 초코 · 44,000원 · 약 1건" in text
     assert "처방약 1건은 건강 일지에서 직접 입력해 주세요." in text
     assert "검진 종류" in text
@@ -421,7 +430,7 @@ def test_검진_종류를_고른_카드에_확인_말이면_실행_지시한다(
     card = post(client, room, recognized()).json()["data"]["action"]
     card["input"]["pets"][0]["ckupTypeCd"] = "HLTC0001"
     card["missing"] = []
-    agent = use_agent(client, FakeToolAgent(fail=True))
+    agent = use_agent(client, FakeCardReplyAgent())
 
     evs = events(send(client, room, "등록해 줘", card))
 
@@ -429,7 +438,7 @@ def test_검진_종류를_고른_카드에_확인_말이면_실행_지시한다(
     assert done["execute"] is True
     assert done["action"]["input"]["recptSn"] == RECPT
     assert done["message"]["cnvrsCn"] == "저장할게요."
-    assert agent.decides == []
+    assert len(agent.decides) == 1
 
 
 # 돌려받은 카드의 빈 칸만 채운 실행 명령은 바로 실행 (2026-11-27 사람 결정 A)

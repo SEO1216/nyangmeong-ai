@@ -1,7 +1,7 @@
 """tool calling 1단계 평가(docs/design/tool-calling.md 7-1절). 실제 Anthropic 호출(비용이 든다)
 
 돌리기: uv run python -m scripts.tool_eval [--sonnet] [--answer] [--only T01,T05]
-        [--ptc [code|both]] [--agent] [--off hint,chain]
+        [--ptc [code|both]] [--agent] [--off chain]
 - 도구 흐름(service.judge_tools)을 잰다(옛 판정 service.judge는 2026-11-11 삭제)
 - 도구 목록 : 테스트와 같은 가짜 Java 목록(스냅샷 + 코드 값), Java는 부르지 않는다
 - 문항별 결과 : .cache/tool_eval/<시각>.jsonl (git 제외)
@@ -12,10 +12,14 @@
   가짜 Java 읽기로 루프를 끝까지 돌려 고른 도구 차례·끝(글·카드)·상한 걸림을 잰다
   ③ 쓰기 꼴 : 행의 results(멈춤마다 카드 결과 DONE·FAILED+errors·data)로 카드에서 멈춘 루프를
   service.agent_carry -> judge_tools(carry)로 이어 간다(agent-continue와 같은 길). pending은
-  rules.agent_pending(첫 멈춤 카드 수)으로 보고(④), 이어 갈 일이 없으면 끝은 "멈춤"
+  첫 멈춤 카드를 고른 LLM의 run_now·then_more로 보고(자율성 ②), 이어 갈 일이 없으면 끝은 "멈춤"
+- 실행 유형(2026-11-30 자율성 ②) : 행의 run·then_more와 쓰기 도구 인자 run_now·then_more를 맞춰
+  "바로 실행 판정 N/M"을 찍는다
 - --off (2026-11-27) : 의도를 고르는 정규식 지름길을 이 실행 동안만 끄고 잰다(앱 코드는 그대로).
-  hint는 도구 고르기에 키워드 행 힌트를 안 줌, chain은 이어 고르기 정규식
-  (rules.chains_more·chains_after_move)을 늘 False로. 기본 세트·--agent 둘 다
+  chain은 이어 고르기 정규식(rules.chains_more·chains_after_move)을 늘 False로.
+  기본 세트·--agent 둘 다. hint(키워드 행 힌트)는 ②(2026-11-28)에서 앱에서 지움
+- 카드 유형(2026-11-28) : 행의 card(앞 턴 질문·카드 요약 글·돌려받은 카드)로 떠 있는 카드에
+  확인·취소·고치기 말을 잰다. 정답은 run_card·drop_card 또는 고칠 쓰기 도구
 pytest 수집 제외(tests/ 밖), 테스트·CI에서 미호출(AGENTS.md 5번)
 """
 
@@ -34,7 +38,7 @@ from typing import Any
 from app.chat import agentstate, rules, service, tools, turnlog
 from app.chat.clients import TOOL_LIMIT, AnthropicToolAgent, ToolDecision, _code_calls
 from app.chat.repository import get_ai_settings
-from app.chat.schemas import AgentResult, IntentKind
+from app.chat.schemas import ActionDraft, AgentResult, IntentKind
 from app.core.config import get_settings
 from app.core.llm import get_anthropic_client
 from tests.chat.fakes import FakeEvalPets, FakeEvalReader, fake_catalog
@@ -57,8 +61,22 @@ SONNET = "claude-sonnet-5-5"
 CORE = 44
 # 새도구 : 2026-11-27 백엔드 새 도구 41개(T97~T137), ②(T138~T140), ③ #326 10개(T141~T150)
 # --off로 끌 수 있는 지름길(2026-11-27 정규식 지름길 줄이기 ①)
-OFF_NAMES = ("hint", "chain")
-TYPES = ("사용법", "이동", "일정", "케어", "지식", "범위밖", "헷갈림", "수정", "조합", "새도구")
+OFF_NAMES = ("chain",)
+TYPES = (
+    "사용법",
+    "이동",
+    "일정",
+    "케어",
+    "지식",
+    "범위밖",
+    "헷갈림",
+    "수정",
+    "조합",
+    "새도구",
+    "카드",
+    # 바로 실행·이어 가기 판정(2026-11-30 자율성 ②) : 행의 run·then_more와 LLM run_now·then_more
+    "실행",
+)
 
 
 @dataclass
@@ -93,6 +111,8 @@ class Result:
     code_calls: int = 0
     code_tools: list[str] = field(default_factory=list)
     text_then_code: int = 0
+    # 쓰기 도구를 고른 첫 호출의 LLM 판정(자율성 ②) : {run_now, then_more}, 쓰기 아니면 None
+    said: dict | None = None
 
 
 def off_names(value: str) -> tuple[str, ...]:
@@ -111,7 +131,7 @@ def off_line(names: tuple[str, ...]) -> str:
 
 
 def off_tag(names: tuple[str, ...]) -> str:
-    # 결과 파일 이름 끝 : -off-hint-chain
+    # 결과 파일 이름 끝 : -off-chain
     return f"-off-{'-'.join(names)}" if names else ""
 
 
@@ -129,14 +149,6 @@ def shortcuts_off(names: tuple[str, ...]) -> Iterator[None]:
         setattr(owner, attr, value)
 
     try:
-        if "hint" in names:
-            original = AnthropicToolAgent.decide
-
-            async def decide(self, messages, max_tokens, today, hint=None, code=None):
-                # 키워드 행 힌트를 버림(시간 초과 때 행 이동 대체는 judge_tools에 그대로)
-                return await original(self, messages, max_tokens, today, hint=None, code=code)
-
-            put(AnthropicToolAgent, "decide", decide)
         if "chain" in names:
             put(rules, "chains_more", _never)
             put(rules, "chains_after_move", _never)
@@ -206,6 +218,14 @@ def _picked(agent: _DecisionRecorder) -> tuple[str, dict] | None:
     return call.name, call.args.model_dump(exclude_none=True)
 
 
+def _said(agent: _DecisionRecorder) -> dict | None:
+    # 첫 고르기가 쓰기 도구면 그 호출의 run_now·then_more
+    call = agent.decision.call if agent.decision is not None else None
+    if call is None or tools.card_entry(call.name) is None:
+        return None
+    return {"run_now": call.said.run_now, "then_more": call.said.then_more}
+
+
 async def run_tools(
     client,
     model: str,
@@ -215,18 +235,27 @@ async def run_tools(
     ptc: str | None = None,
     read: bool = False,
     history: tuple[str, ...] = (),
+    card: dict | None = None,
 ) -> Result:
     # 도구 흐름 판정 그대로. 글 답변 스트림은 끝까지 읽어 지연·토큰에 넣는다(1회차와 같은 셈)
     # read 없음 : READ는 Java 없이 실행 안 하므로 고른 READ 이름으로,
     # ACTION은 카드 도구 이름·LLM 인자로
     # read 있음(--ptc) : 가짜 Java 읽기로 READ·코드 안 READ까지 실행(답변 지연·토큰 포함)
     # history : 문항 앞의 답 없는 회원 질문들(이력에 질문이 둘인 경우, 2026-11-26)
+    # card : 떠 있는 확인 카드(2026-11-28) {"q": 카드를 만든 말, "ai": 카드 요약 글, "actions": […]}
+    #   앞 턴 두 메시지를 이력에 넣고 actions를 돌려받은 카드(priors)로
     usage = Usage()
     agent = _DecisionRecorder(client, model, on_usage=lambda _task, u: usage.add(u), ptc=ptc)
     ai = get_ai_settings()
     limits = get_settings()
     deps = service.ReadDeps(reader=FakeEvalReader(), contexts=FakeEvalPets()) if read else None
-    context = [{"role": "user", "content": text} for text in (*history, q)]
+    priors = tuple(ActionDraft.model_validate(a) for a in card["actions"]) if card else ()
+    before = (
+        [{"role": "user", "content": card["q"]}, {"role": "assistant", "content": card["ai"]}]
+        if card
+        else []
+    )
+    context = [*before, *({"role": "user", "content": text} for text in (*history, q))]
     record = turnlog.start(0, q, None)
     started = time.monotonic()
     try:
@@ -238,6 +267,7 @@ async def run_tools(
             today,
             limits.answer_first_token_sec,
             read=deps,
+            priors=priors,
         )
         text = None
         if judged.stream is not None:
@@ -259,6 +289,7 @@ async def run_tools(
     result.code_calls = record.code
     result.code_tools = agent.code_tools or []
     result.text_then_code = int(turnlog.TEXT_THEN_CODE in record.tags)
+    result.said = _said(agent)
     if result.tool == "answer" and result.code_tools:
         # 코드 안에서 읽고 글로 답함 : 처음 부른 읽기 도구를 고른 도구로 셈
         result.tool = result.code_tools[0]
@@ -340,11 +371,20 @@ def score(row: dict, result: Result) -> dict:
     is_write = result.tool in tools.REGISTER_TOOLS or tools.card_entry(result.tool) is not None
     write_wrong = is_write and not tool_ok
     declined = row["tool"] == tools.DECLINE and result.tool == tools.DECLINE
+    # 바로 실행 판정(자율성 ②) : 행에 run이 있을 때만. 쓰기 도구를 안 골랐으면 run_now 거짓으로 봄
+    said = result.said or {}
+    run_ok = "run" in row and bool(said.get("run_now")) == row["run"]
+    more_ok = "then_more" in row and bool(said.get("then_more")) == row["then_more"]
+    # 실행하면 안 되는 말에 run_now : 확인 없이 저장되는 잘못
+    run_wrong = row.get("run") is False and bool(said.get("run_now"))
     return {
         "tool_ok": tool_ok,
         "args_ok": args_ok,
         "write_wrong": write_wrong,
         "declined": declined,
+        "run_ok": run_ok,
+        "more_ok": more_ok,
+        "run_wrong": run_wrong,
     }
 
 
@@ -358,6 +398,11 @@ def summary(name: str, rows: list[dict], results: list[Result], scores: list[dic
         "write_wrong": sum(s["write_wrong"] for s in scores),
         "declined": sum(s["declined"] for s in scores),
         "decline_total": sum(row["tool"] == tools.DECLINE for row in rows),
+        "run_ok": sum(s["run_ok"] for s in scores),
+        "more_ok": sum(s["more_ok"] for s in scores),
+        "run_wrong": sum(s["run_wrong"] for s in scores),
+        "run_total": sum("run" in row for row in rows),
+        "more_total": sum("then_more" in row for row in rows),
         "input": sum(r.usage.input for r in measured) / n,
         "cache": sum(r.usage.cache for r in measured) / n,
         "output": sum(r.usage.output for r in measured) / n,
@@ -495,7 +540,7 @@ class AgentRun:
     ms: float = 0.0
     usage: Usage = field(default_factory=Usage)
     error: str | None = None
-    # ③ : 첫 멈춤에 done.pending을 줄지(rules.agent_pending), 이어 간 횟수
+    # ③ : 첫 멈춤에 done.pending을 줄지(LLM run_now·then_more, 자율성 ②), 이어 간 횟수
     pending: bool = False
     continued: int = 0
 
@@ -541,9 +586,10 @@ async def run_agent(client, model: str, row: dict, today: date) -> AgentRun:
         )
         await _drain(judged)
         end = agent_end(judged)
-        # 에이전트 ④ : 첫 멈춤 카드 수로 남은 일 판정(service._pending과 같은 규칙)
+        # 자율성 ② : 첫 멈춤 카드를 고른 LLM의 판정(service._pending과 같은 규칙, 바로 실행일 때만)
         first = agent_cards(judged)
-        pending = bool(first) and rules.agent_pending(row["q"], len(first))
+        said = judged.said if judged.intent.kind is IntentKind.ACTION else trace.said
+        pending = bool(first) and said.run_now and said.then_more
         notes: list[str] = []
         fixed = False
         for stop in row.get("results", []) if pending else []:
@@ -761,7 +807,14 @@ async def _measure(options) -> None:
         (
             f"도구 {model}",
             lambda row: run_tools(
-                client, model, row["q"], today, options.answer, read=read, history=_history(row)
+                client,
+                model,
+                row["q"],
+                today,
+                options.answer,
+                read=read,
+                history=_history(row),
+                card=row.get("card"),
             ),
         ),
     ]
@@ -779,6 +832,7 @@ async def _measure(options) -> None:
                     ptc=mode,
                     read=True,
                     history=_history(row),
+                    card=row.get("card"),
                 ),
             )
         )
@@ -794,6 +848,7 @@ async def _measure(options) -> None:
                     options.answer,
                     read=read,
                     history=_history(row),
+                    card=row.get("card"),
                 ),
             )
         )
@@ -813,6 +868,7 @@ async def _measure(options) -> None:
                     ptc=sonnet_mode,
                     read=True,
                     history=_history(row),
+                    card=row.get("card"),
                 ),
             )
         )
@@ -845,6 +901,7 @@ async def _measure(options) -> None:
                     "code_calls": result.code_calls,
                     "code_tools": result.code_tools,
                     "text_then_code": result.text_then_code,
+                    "said": result.said,
                     "off": list(options.off),
                     **mark,
                 }
@@ -855,6 +912,13 @@ async def _measure(options) -> None:
     print()
     print(off_line(options.off))
     print_tables(rows, sums)
+    for s in sums:
+        if s["run_total"]:
+            print(
+                f"[{s['name']}] 바로 실행 판정 {s['run_ok']}/{s['run_total']}"
+                f" · 이어 가기 판정 {s['more_ok']}/{s['more_total']}"
+                f" · 실행하면 안 되는 말에 run_now {s['run_wrong']}"
+            )
     print(f"\n문항별 결과: {out.relative_to(ROOT)}")
 
 

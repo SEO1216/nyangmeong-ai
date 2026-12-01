@@ -509,30 +509,26 @@ def _compact_reply(text: str) -> str:
     return re.sub(r"[\s.!~?ㅎㅋ^]+", "", text)
 
 
-# 동사형 명령 (2026-11-26 팀 합의) : 첫 턴에 확인 말 없이 바로 실행. 문장 끝이 쓰기 명령형
-# 하다형 동사 + 해 줘 등, 어형 동사(바꿔·지워 …)는 꼬리 없이도, 끝이 맨 "기록"이어도 명령
-# 도구별 동사(지정·수락·거절·종료, 2026-11-27)도 명령형이면 바로 실행
-_RUN_HA = r"(등록|수정|변경|저장|추가|기록|체크|완료|삭제|구매|지정|수락|거절|종료)"
-_RUN_EO = r"(바꿔|바꾸어|고쳐|넣어|적어|남겨|지워|없애|올려|잡아)"
-_RUN_ASK = r"(해줄래|해줄래요|해주실래요|줄래|줄래요|주실래요)"
-_RUN_HA_TAIL = rf"(해줘|해줘요|해주세요|해주라|해둬|해놔|해|해요|하자|ㄱ|{_RUN_ASK})"
-_RUN_EO_TAIL = rf"(줘|줘요|주세요|주라|둬|놔|요|{_RUN_ASK})?"
-# 아이템 구매 "사 줘"(2026-11-27 사람 결정 : 구매도 명령형이면 바로 실행)
-# "사"만은 "감사"에 걸려 꼬리 필수
-_RUN_BUY = rf"사(줘|줘요|주세요|주라|{_RUN_ASK})"
-_RUN_NOW = re.compile(rf"(?:{_RUN_HA}{_RUN_HA_TAIL}|{_RUN_EO}{_RUN_EO_TAIL}|{_RUN_BUY}|기록)$")
-_RUN_ASKING = re.compile(rf"{_RUN_ASK}$")
+# 바로 실행 막기 (2026-11-30 자율성 ②) : 바로 실행 여부는 도구 고르기 LLM이 쓰기 도구 인자
+# run_now로 정하고(tools.Said), 서버는 제안·허락 물음("잡아 둘까?"·"기록해도 돼?")만 막는다
+# "해 줄래?"·"해 둘래?"·"해 줄 수 있어?" 같은 부탁은 막지 않음
+_ASKS_WHETHER_END = re.compile(r"(까|까요)$")
+_ASKS_WHETHER_MARKED = re.compile(r"(돼|돼요|되나|되나요|되죠|나요|해야해|해야돼|해야되)$")
+_ASKS_FAVOR = re.compile(r"(줄|주실|해줄|해주실)수(있|있어|있나|있나요|있어요|있을까|있을까요)$")
 
 
-def commands_now(text: str) -> bool:
-    """쓰기 명령형 문장("…기록해 줘"·"…지워 줘"·"…4kg 기록") : 빈 칸이 없으면 첫 턴에 바로 실행
-    - 물음표로 끝나면 "해 줄래?"처럼 부탁꼴만 명령, "등록해?"는 물음
-    - 동사 없는 말("코코 체중 4kg")·물음꼴("등록할까?")은 거짓"""
-    compact = _compact_reply(text)
-    if not _RUN_NOW.search(compact):
+def asks_whether(text: str) -> bool:
+    """제안·허락을 묻는 말 : LLM이 run_now를 줘도 바로 실행하지 않음
+    - "내일 병원 일정 잡아 둘까?"·"체중 기록해도 돼?"·"등록해야 해?" : 참
+    - "기록해 줘"·"해 둘래?"·"등록해 줄 수 있어?" : 거짓"""
+    compact = re.sub(r"[\s.!~ㅎㅋ^]+", "", text)
+    marked = compact.endswith("?")
+    compact = compact.rstrip("?")
+    if _ASKS_FAVOR.search(compact):
         return False
-    asking = text.rstrip().endswith("?")
-    return not asking or bool(_RUN_ASKING.search(compact))
+    if _ASKS_WHETHER_END.search(compact):
+        return True
+    return marked and _ASKS_WHETHER_MARKED.search(compact) is not None
 
 
 def says_delete(text: str) -> bool:
@@ -786,10 +782,31 @@ READ_RESULT_MAX_CHARS = 6000
 READ_TRUNCATED = "\n(결과가 길어 앞부분만 보냄)"
 # Java 공개 API 실패 : 답변 오류 대신 LLM이 화면 확인 안내
 READ_FAILED = "기록을 불러오지 못함. 앱의 해당 화면에서 확인하라고 안내한다."
+# 파일 응답 READ(관찰 사진, 2026-12-01) : tool_result의 image 블록 뒤 글
+READ_IMAGE_NOTE = (
+    "{label} {count}장(위 이미지). 크기는 사진으로 재지 않고 기록 값을 쓴다. "
+    "사진으로는 색·모양·경계·표면만 말하고 진단하지 않는다."
+)
+# 에이전트 자율성 ① (2026-11-30) : 필수 칸이 비어 Java를 부르지 않은 READ -> 번호를 읽고 다시 고르게
+READ_MISSING_ARGS = (
+    "필수 칸 {fields}이 비어 불러오지 않음. 번호 칸은 이 턴에 받은 읽기 결과의 번호만 쓴다. "
+    "그 번호가 나오는 목록 도구를 먼저 불러 번호를 확인한 뒤 다시 부르고, "
+    "그런 목록 도구가 없거나 회원이 말한 값이 없으면 회원에게 한두 문장으로 묻는다."
+)
+# 쓰기 대상 번호 없음 앞에 붙임 : 아직 목록을 읽지 않았으면 읽고 다시 고르게
+TARGET_RETRY = (
+    "대상 번호를 아직 이 턴에 읽지 않았으면 대상 목록 읽기 도구를 먼저 불러 번호를 찾은 뒤 "
+    "다시 고른다. 읽었는데도 없으면: "
+)
 # 결과를 받은 뒤 읽기 도구가 아닌 도구를 고름 : 실행하지 않고 받은 결과로 답하게
-READ_NOT_RUN = "이 도구는 실행하지 않음. 앞서 받은 결과만으로 답한다."
+# 2026-11-30 검증 실측 : READ+삭제 말에 답 글 "삭제 확인 카드를 띄울게요"(8회 중 2회)
+# 회원은 "카드"를 모름
+READ_NO_CARD_WORD = "회원에게 쓰는 글에 '카드'·'확인 카드'라는 말을 쓰지 않는다."
+READ_NOT_RUN = "이 도구는 실행하지 않음. 앞서 받은 결과만으로 답한다. " + READ_NO_CARD_WORD
 # 첫 응답에 읽기 도구와 같이 고른 카드·이동 (2026-11-26 동시 도구) : 결과를 본 뒤 다시 고르게
-READ_LATER = "이 도구는 아직 실행하지 않음. 읽은 결과를 본 뒤 필요하면 다시 고른다."
+READ_LATER = (
+    "이 도구는 아직 실행하지 않음. 읽은 결과를 본 뒤 필요하면 다시 고른다. " + READ_NO_CARD_WORD
+)
 # 한 턴 도구 상한에 걸림 : 더 부르지 않고 지금까지 받은 결과로 답하게 (에이전트 루프)
 TOOL_LIMIT_REACHED = (
     "이 턴에는 도구를 더 부를 수 없어 실행하지 않음. 지금까지 받은 결과만으로 답하고, "
@@ -798,56 +815,11 @@ TOOL_LIMIT_REACHED = (
 
 
 # 에이전트 ③ (docs/design/agent.md 2·5·6절, 2026-11-26)
-# 카드 뒤 할 일이 남은 문장 : 쓰기 동사 뒤 이어 주는 말 + 다른 일(읽기·비교·다른 쓰기)
-_AGENT_MORE = re.compile(
-    r"(하고|한\s*뒤|한\s*다음|하고\s*나서|그리고|고\s*나서|만들고|넣고|바꾸고|고치고|지우고|잡고)"
-    r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었|넣어|추가|등록|기록|만들어|바꿔|수정)"
-)
-# 쓰기 동사 : 원래 문장에 쓰기가 몇 개 있는지(말하지 않은 쓰기 막기)
+# 카드 뒤 이어 가기(done.pending)는 도구 고르기 LLM이 쓰기 도구 인자 then_more로 정함 (자율성 ②)
+# 쓰기 동사 : 원래 문장에 쓰기가 몇 개 있는지(이어 가기에서 말하지 않은 쓰기·중복 쓰기 막기)
 _WRITE_VERB = re.compile(
     r"기록|등록|추가|넣|만들|수정|바꾸|바꿔|변경|고쳐|삭제|지워|지우|체크|저장|잡아|잡고"
 )
-
-
-def agent_more(text: str) -> bool:
-    """카드를 실행한 뒤 LLM이 할 일이 남았을 수 있는 문장인지 : 참일 때만 done.pending
-    - "체중 4.2kg 기록하고 지난주보다 늘었는지 알려 줘"·"검진기록 만들고 수치도 넣어 줘" : 참
-    - "산책 30분 기록해 줘" 같은 단순 명령 하나 : 거짓(지금 흐름과 같음)"""
-    return _AGENT_MORE.search(text) is not None
-
-
-# 쓰기 뒤 묻는 말 : 카드를 실행한 뒤 읽기·답이 남음 (에이전트 ④)
-_AGENT_ASK = re.compile(
-    r"(하고|한\s*뒤|한\s*다음|하고\s*나서|그리고|고\s*나서|만들고|넣고|바꾸고|고치고|지우고|잡고)"
-    r".*(알려|확인|비교|보여|봐|어때|어떤지|얼마|늘었|줄었)"
-)
-
-
-def agent_pending(text: str, executed: int) -> bool:
-    """done.pending을 줄 문장인지 (에이전트 ④, 2026-11-26)
-    - executed : 이 턴에서 실행이 끝났거나 이번에 실행할 카드 수
-    - 쓰기 뒤 묻는 말이 있거나(읽기·답이 남음) 문장의 쓰기 동사가 executed보다 많을 때만 참
-    - "체중 기록하고 산책도 기록해 줘"를 카드 두 장으로 실행하면 거짓(남은 일 없음)"""
-    if not agent_more(text):
-        return False
-    return _AGENT_ASK.search(text) is not None or write_count(text) > executed
-
-
-# 쓰기 동사 + 이어 주는 말("기록하고"·"만들고") : 카드 뒤 다른 일이 이어지는 명령
-_AGENT_COMMAND = re.compile(
-    r"(기록하|등록하|추가하|수정하|변경하|삭제하|체크하|저장하|만들|넣|바꾸|고치|지우|잡)고"
-)
-
-
-def agent_command(text: str) -> bool:
-    """에이전트 이어 가기용 명령 : "체중 4.2kg 기록하고 늘었는지 알려 줘"처럼 쓰기 동사 뒤 다른 일
-    - 문장 끝이 읽기 말("알려 줘")이라 commands_now는 거짓이지만 앞 쓰기는 명령이다
-    - 물음표로 끝나면 부탁꼴만(commands_now와 같음). 이어 가기 키가 있을 때만 쓴다"""
-    compact = _compact_reply(text)
-    if not _AGENT_COMMAND.search(compact) or not agent_more(text):
-        return False
-    asking = text.rstrip().endswith("?")
-    return not asking or bool(_RUN_ASKING.search(compact))
 
 
 def write_count(text: str) -> int:
@@ -886,7 +858,9 @@ AGENT_RUN_SHOWN = (
     "확인 카드를 만듦. 카드 내용: {summary}. 회원이 바로 하라고 했으므로 이 턴에 실행된다. "
     "질문의 남은 일(조회·비교 등)은 실행 결과를 받은 뒤 이어서 하므로 지금 답하지 않는다. "
     "확인을 묻지 말고 카드 내용을 짧게 보여 준 뒤 '등록하고 이어서 알려 드릴게요.'로 끝낸다. "
-    "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다."
+    "카드에서 확인하라거나 확인 말을 해 달라고 하지 않는다. "
+    # 2026-11-30 추가-3 : 회원은 "카드"를 모름. 2026-12-01 남은 메모 2 ③ : 확인해 달라는 말도 뺌
+    "회원에게 '카드'·'확인 카드'라는 말과 '아래 내용을 확인해 달라'는 말을 쓰지 않는다."
 )
 # 같은 쓰기 반복 막기 (6절 7번) : 이미 실행한 카드와 같은 도구·같은 값
 AGENT_ALREADY_DONE = (
@@ -895,6 +869,11 @@ AGENT_ALREADY_DONE = (
 )
 # 이어 갈 일이 없음(취소만·고칠 수 없는 실패만) : LLM 없이 저장하는 짧은 글
 AGENT_STOPPED = "남은 일은 이어서 하지 않았어요."
+# 이어 갈 일 없음 글을 LLM이 쓸 때 진행 기록 끝에 붙임 (2026-11-28). 실패하면 AGENT_STOPPED
+AGENT_STOPPED_NOTE = (
+    "남은 일은 이어서 하지 않는다. 도구를 고르지 않는다. "
+    "진행 기록의 취소·실패 결과만 한두 문장으로 짧게 알리고, 다시 하려면 말해 달라고 안내한다."
+)
 
 # 2026-11-27 frontend-dc ② : 바로 실행된 턴의 답에 확인 말 안내("'등록해 줘'라고 말해")가 남음
 _ASKS_CONFIRM = re.compile(r"'(등록|수정|삭제|진행|지정|구매|수락|거절|종료|저장)해\s*줘'\s*라고")

@@ -162,8 +162,9 @@ def test_도구별_동사_확인_말을_알아듣는다(text, verb):
     "text",
     ["대표 반려동물로 지정해 줘", "받은 초대 수락해 줘", "그 초대 거절해 줘", "혹 관찰 종료해 줘"],
 )
-def test_도구별_동사_명령도_바로_실행_명령이어야_한다(text):
-    assert rules.commands_now(text)
+def test_도구별_동사_명령도_서버가_막지_않아야_한다(text):
+    # 2026-11-30 자율성 ② : 명령인지는 LLM run_now, 서버는 제안·허락 물음만 막음
+    assert not rules.asks_whether(text)
 
 
 @pytest.mark.parametrize("verb", ["지정", "구매", "수락", "거절", "종료"])
@@ -194,7 +195,10 @@ def test_대표_지정_카드_취소_말은_지정하지_않았어요(client, ja
 
     done = done_of(send(client, room, "아니", REPRESENT))
 
-    assert done["message"]["cnvrsCn"] == "지정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "지정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_다른_동사_카드에_수락해_줘는_실행하지_않는다(client, java):

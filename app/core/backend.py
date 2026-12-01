@@ -119,6 +119,17 @@ async def fetch_backend_bytes(
     return res.content
 
 
+async def fetch_backend_file(
+    client: httpx2.AsyncClient, settings: Settings, path: str, **kwargs: Any
+) -> tuple[str, bytes]:
+    """Java에서 파일 내려받기 -> (Content-Type, 바이트) (4xx 그대로 전달, 그 외 실패·빈 본문 502)"""
+    res = await _send(client, settings, "GET", path, **kwargs)
+    if not res.content:
+        cause = _FailureCause("빈 본문")
+        raise _fail("GET", path, cause) from cause
+    return res.headers.get("content-type", ""), res.content
+
+
 async def call_backend(
     client: httpx2.AsyncClient, settings: Settings, method: str, path: str, **kwargs: Any
 ) -> Any:

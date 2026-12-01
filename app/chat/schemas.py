@@ -127,10 +127,6 @@ class ConversationMessage(_Camel):
     cmptn_yn: bool = True
 
 
-class ConversationDetail(ConversationSummary):
-    messages: list[ConversationMessage]
-
-
 class IntentKind(StrEnum):
     # FN-AIM-001-05 : 의도 분기 결과. 괄호는 이어지는 화면
     REGISTER = "REGISTER"  # 일정 생성 확인(SCR-AIM-012)
@@ -227,7 +223,7 @@ class ActionCall(_Camel):
 class ActionCard(_Camel):
     """[확인 카드(2단계 쓰기)]
     - React가 params로 폼을 그리고 [확인] 때 call로 Java 공개 API 실행
-    - Python은 카드·실행 결과 미저장 : 결과 요약만 action-result로 저장"""
+    - 처리 전 카드는 그 AI 메시지 숨은 줄(FN-AIM-012-16) : 결과 요약은 action-result로 저장"""
 
     tool: str
     domain: str
@@ -248,6 +244,18 @@ class ActionCard(_Camel):
     # 삭제 카드(call.method DELETE)의 대상 글 : 이 턴 READ 결과 행으로 Python이 만듦 (2026-11-25)
     # React는 보여 주고 다음 메시지·action-result에 그대로 돌려보낸다. 없으면 null
     target_text: str | None = None
+
+
+class PendingActions(_Camel):
+    # FN-AIM-012-16 : 처리 전 확인 카드(가장 최근 묶음)와 그 카드를 준 AI 메시지 번호
+    ai_cnvrs_msg_sn: int
+    actions: list[ActionCard]
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[ConversationMessage]
+    # FN-AIM-012-16 : 되살릴 처리 전 카드, 없으면 null
+    pending_actions: PendingActions | None = None
 
 
 class StepEvent(_Camel):
@@ -354,6 +362,8 @@ class ReceiptResultRequest(_Camel):
     # FN-AIM-013-02·09 : 영수증 분석(/ai/receipts) 후 함께 보낸 텍스트·결과 요약 저장
     result: ReceiptResult
     cnvrs_cn: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE_LENGTH)
+    # 인식 실패(FAILED) 영수증 번호 (2026-11-30) : 저장 글 숨은 줄, 다음 턴 검진기록 카드
+    recpt_sn: int | None = Field(default=None, ge=1)
     # ReceiptOcrResponse와 같은 이름. RECOGNIZED일 때만 쓴다
     hsptl_nm: str | None = None
     ckup_ymd: date | None = None
@@ -430,10 +440,26 @@ class ReceiptNoCardReason(StrEnum):
 
 
 class ReceiptCardResult(_Camel):
-    # 저장한 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
     no_card_reason: ReceiptNoCardReason | None = None
+
+
+class ExpenseCardRequest(ReceiptCardRequest):
+    """대화창 가계부 영수증 분석 뒤 결과 요약 저장 + 지출 등록 확인 카드 (2026-11-27)
+    - React가 /ai/receipts(출처 가계부 AIMC0027) 응답을 그대로 보낸다. 칸은 receipt-card와 같음
+    - pet_sn : 회원 반려동물이면 카드 줄의 petSn, 아니면 비움(공용 지출)"""
+
+
+class ExpenseNoCardReason(StrEnum):
+    NO_TOOL = "NO_TOOL"  # 도구 목록에 draft_expense 없음
+
+
+class ExpenseCardResult(_Camel):
+    messages: list[ConversationMessage]
+    action: ActionCard | None = None
+    no_card_reason: ExpenseNoCardReason | None = None
 
 
 class ImageIntentKind(StrEnum):
@@ -446,14 +472,18 @@ class ImageIntentKind(StrEnum):
     EYE = "EYE"  # 반려동물 눈 문제 사진 -> 안구 질환 분석 (2026-11-24)
     CHECKUP_PDF = "CHECKUP_PDF"  # PDF -> 검사결과지 분석 (판단 LLM 미호출, 2026-11-23)
     ASK = "ASK"  # 모름 -> React가 칩으로 되물음
+    # 글이 위 용도 밖의 앱 일 -> 도구 고르기 에이전트(React가 /messages를 cnvrsCn 없이, 2026-11-27)
+    AGENT = "AGENT"
 
 
 class ImageIntentJudgement(BaseModel):
     """사진 용도 판단 결과 (내부용) : ASK 안내 문구를 이유별로 고르기 위함 (2026-11-24)
-    - character_photo_unfit : 글이 캐릭터를 원하지만 사진에 반려동물 얼굴·몸이 안 보여 ASK"""
+    - character_photo_unfit : 글이 캐릭터를 원하지만 사진에 반려동물 얼굴·몸이 안 보여 ASK
+    - reply : 판단 LLM이 사용자 글에 맞춰 쓴 안내 글(2026-11-27). 없으면 고정 글"""
 
     kind: ImageIntentKind
     character_photo_unfit: bool = False
+    reply: str | None = None
 
 
 class ImageIntentResult(_Camel):
@@ -552,13 +582,13 @@ class LesionCardRequest(_Camel):
 
 
 class LesionCardResult(_Camel):
-    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
 
 
 class CheckupCardResult(_Camel):
-    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 안 함
+    # 저장한 AI 메시지와 확인 카드(없으면 null). 카드는 done.action과 같은 모양, 저장 글 숨은 줄
     messages: list[ConversationMessage]
     action: ActionCard | None = None
     # 카드가 없는 이유. 검진기록 0건일 때만 NO_CHECKUP, 그 밖은 null

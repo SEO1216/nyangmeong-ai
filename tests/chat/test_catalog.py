@@ -25,7 +25,7 @@ from tests.chat.test_messages import MessageJava, events, send
 from tests.chat.test_register import CHOCO, Extractor, use_extractor
 from tests.chat.test_tools import room_of, use_agent
 
-BUILTIN = {"navigate", "search_guide", "decline"}
+BUILTIN = {"navigate", "search_guide", "run_card", "drop_card", "decline"}
 REGISTER = {"draft_schedule", "draft_care_item"}
 # 수정·삭제 도구 (SCR-AIM-012, 2026-11-25)
 SECOND_UPDATES = {
@@ -130,6 +130,8 @@ READ = {
     "list_pixel_characters",
     "list_point_ledgers",
     "list_sent_caregiver_invitations",
+    "list_received_caregiver_invitations",
+    "get_observation_photo",
     "list_shop_items",
     # 커뮤니티·플레이스(2026-11-11)
     "get_popular_photo",
@@ -168,6 +170,8 @@ READ_WITHOUT_CODES = {
     "list_pixel_characters",
     "list_point_ledgers",
     "list_sent_caregiver_invitations",
+    "list_received_caregiver_invitations",
+    "get_observation_photo",
     "get_popular_photo",
     "get_post",
     "list_comments",
@@ -317,7 +321,32 @@ def test_LLM에_보이는_칸은_설명이_있는_칸뿐이어야_한다():
         "schdl_nm",
         # 문장에 쓴 반려동물 이름(2026-11-26 추가-2) : Java 칸이 아니라 서버가 목록과 대조
         "pet_name",
+        # 쓰기 도구 판정 칸(2026-11-30 자율성 ②) : 바로 실행·이어 가기, Java로 안 감
+        "run_now",
+        "then_more",
     }
+
+
+def test_쓰기_도구에만_판정_칸이_있고_Java_요청에는_빠져야_한다():
+    write = entry("draft_schedule")
+    props = write.definition["input_schema"]["properties"]
+    assert props["run_now"]["type"] == "boolean"
+    assert props["then_more"]["type"] == "boolean"
+    reads = [e for e in build(fake_catalog_json()).entries.values() if e.kind == "READ"]
+    assert reads
+    for read in reads:
+        assert "run_now" not in read.definition["input_schema"].get("properties", {})
+    tools.use_catalog(build(fake_catalog_json()))
+    call = tools.parse(
+        "draft_schedule",
+        {"schdl_knd_cd": "HLTC0057", "schdl_nm": "검진", "run_now": True, "then_more": False},
+    )
+    assert call.said == tools.Said(run_now=True, then_more=False)
+    values = call.args.model_dump(exclude_none=True)
+    assert "run_now" not in values and "then_more" not in values
+    assert "run_now" not in catalog.to_java(write, values)
+    # 판정 칸이 없거나 true가 아니면 거짓
+    assert tools.parse("draft_schedule", {"run_now": "yes"}).said == tools.Said()
 
 
 def test_코드_칸은_Java_코드_값을_enum과_설명에_실어야_한다():
@@ -439,6 +468,7 @@ NOTICE = {
     "list_inspection_values",
     "list_observation_items",
     "list_observation_cycles",
+    "get_observation_photo",
     "list_prescriptions",
 }
 

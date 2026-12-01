@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from app.chat import rules, tools
+from app.chat import tools
 from app.chat.schemas import ActionStatus, AgentResult
 from scripts.tool_eval import AGENT_WRITE_DATA, CARD_END, STOP_END, AgentRun, score_agent
+from tests.chat.fakes import fake_then_more
 
 
 def _rows() -> list[dict]:
@@ -74,6 +75,6 @@ def test_쓰기_꼴_문항의_도구_끝_결과가_맞는_모양이어야_한다
         for result in stop:
             parsed = AgentResult.model_validate({"tool": "draft_schedule", **result})
             assert parsed.status in ActionStatus
-    # pending 기대는 rules.agent_pending(첫 멈춤 카드 수)과 같아야 (에이전트 ④)
+    # pending 기대는 LLM then_more(2026-11-30 자율성 ②) : 가짜 LLM 판정(첫 멈춤 카드 수)과 같아야
     first = len(row["results"][0]) if row["results"] else 1
-    assert rules.agent_pending(row["q"], first) is row["pending"]
+    assert fake_then_more(row["q"], first) is row["pending"]

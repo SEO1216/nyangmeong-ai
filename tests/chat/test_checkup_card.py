@@ -14,9 +14,15 @@ from app.chat.service import (
     CHECKUP_NO_TOOL,
     CHECKUP_PICK_RECORD,
     _md,
+    hide_card_lines,
 )
 from tests.chat.conftest import AJAX
-from tests.chat.fakes import INSPECTION_TOOL, FakeToolAgent, fake_catalog, fake_catalog_json
+from tests.chat.fakes import (
+    INSPECTION_TOOL,
+    FakeCardReplyAgent,
+    fake_catalog,
+    fake_catalog_json,
+)
 from tests.chat.test_action import action_result, send
 from tests.chat.test_action_update_follow import ChainAgent
 from tests.chat.test_messages import MessageJava, events
@@ -77,7 +83,7 @@ def recognized(**extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 def test_검진기록이_1건이면_카드에_채우고_요약_글을_저장한다(client, java):
@@ -107,9 +113,9 @@ def test_검진기록이_1건이면_카드에_채우고_요약_글을_저장한�
     assert data["noCardReason"] is None
     assert reader.calls == [(CHECKUPS, {})]
     text = data["messages"][0]["cnvrsCn"]
-    assert text.startswith(
-        "검사결과지 분석 — 혈액검사 3항목\n초코의 검사 수치를 이렇게 저장할까요?"
-    )
+    # 2026-11-30 자율성 ② : 틀 문장 없이 머리에 반려동물 이름, 다음 줄부터 항목
+    assert text.startswith("검사결과지 분석 — 초코 혈액검사 3항목\n- WBC")
+    assert "할까요?" not in text
     assert "- WBC 12.3 10^3/uL (참고 6~17)" in text
     assert "- SDMA 14 ug/dL" in text
     assert "T4" not in text
@@ -324,14 +330,14 @@ def test_검진기록이_채워진_카드에_확인_말이면_실행_지시한�
     use_reader(client, FakeToolReader(by_path={CHECKUPS: {"content": [RECORD]}}))
     room = room_of(client, java, pet_sn=CHOCO)
     card = post(client, room, recognized()).json()["data"]["action"]
-    agent = use_agent(client, FakeToolAgent(fail=True))
+    agent = use_agent(client, FakeCardReplyAgent())
 
     evs = events(send(client, room, "등록해 줘", card))
 
     done = evs[-1][1]
     assert done["execute"] is True
     assert done["action"]["input"]["ckupRcdSn"] == 7
-    assert agent.decides == []
+    assert len(agent.decides) == 1
 
 
 # 검사 수치 저장 결과(action-result, 2026-11-24) : 배열은 펼치지 않고 반려동물·검진기록·항목 수
