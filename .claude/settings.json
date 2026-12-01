@@ -14,7 +14,8 @@
     }
   },
   "enabledPlugins": {
-    "limit-guard@nyangmeong-backend": true
+    "limit-guard@nyangmeong-backend": true,
+    "nyangmeong-tutor@nyangmeong-backend": true
   },
   "hooks": {
     "PreToolUse": [
