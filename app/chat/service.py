@@ -481,8 +481,11 @@ class Judged:
     notice_reads: set[str] | None = None
     # SEARCH(READ) : 결과 뒤 고른 이동·사용법 도구의 바로가기, 답변 스트림이 채움. 앞이 우선
     follow_shortcuts: list[Intent] | None = None
-    # ACTION : 이어 고른 쓰기 도구의 (도구, 검증한 input). 첫 카드는 tool·action (여러 명령 ②)
-    more: tuple[tuple[str, dict, tuple[str, ...]], ...] = ()
+    # ACTION : 이어 고른 쓰기 도구의 (도구, 검증한 input, 비운 칸, 그 호출의 pet_name 이름들).
+    # 첫 카드는 tool·action·pet_names (여러 명령 ②, 반려동물마다 다른 값 2026-12-01)
+    more: tuple[tuple[str, dict, tuple[str, ...], tuple[str, ...]], ...] = ()
+    # ACTION : 첫 카드 호출의 pet_name 이름들. pet_names는 이어 고른 호출의 이름까지 모은 것
+    first_pets: tuple[str, ...] = ()
     # ACTION 고치기 : 돌려받은 같은 도구 카드가 여럿(반려동물별로 나눈 카드)일 때
     # 그 카드마다 (목록 번호, 검증한 input, 비운 칸). 어느 카드를 고칠지는 _action_reply가 정함
     per_prior: tuple[tuple[int, dict, tuple[str, ...]], ...] = ()
@@ -621,10 +624,13 @@ async def _chain_cards(
     # 이어 고르기 전체가 첫 글자 제한 안
     picked = [judged.tool]
     # 고른 카드 (도구, input) : 같은 도구를 값만 달리 다시 고를 때 비교 (에이전트 ④)
-    chosen: list[dict] = [{"tool": judged.tool, "input": judged.action or {}}]
+    # pets : 그 호출의 pet_name 이름들(반려동물마다 따로 부른 같은 도구, 2026-12-01)
+    chosen: list[dict] = [
+        {"tool": judged.tool, "input": judged.action or {}, "pets": judged.pet_names}
+    ]
     names = list(judged.pet_names)
     run_now, last = judged.said.run_now, judged.said
-    more: list[tuple[str, dict, tuple[str, ...]]] = []
+    more: list[tuple[str, dict, tuple[str, ...], tuple[str, ...]]] = []
     messages = context
     current = decision
     calls = list(decision.all_calls()[1:])
@@ -642,11 +648,13 @@ async def _chain_cards(
                         stop = True
                         break
                     picked.append(call.name)
-                    chosen.append({"tool": call.name, "input": nxt.action or {}})
+                    chosen.append(
+                        {"tool": call.name, "input": nxt.action or {}, "pets": nxt.pet_names}
+                    )
                     names.extend(nxt.pet_names)
                     run_now, last = run_now and call.said.run_now, call.said
                     used.append(call.use_id)
-                    more.append((call.name, nxt.action or {}, nxt.rejected))
+                    more.append((call.name, nxt.action or {}, nxt.rejected, nxt.pet_names))
                 if stop or len(picked) >= ACTION_MAX_CARDS or not rules.chains_more(text):
                     break
                 messages = with_result(
@@ -670,7 +678,13 @@ async def _chain_cards(
     if more:
         logger.info("한 메시지 쓰기 카드 %d장: %s", len(picked), ", ".join(picked))
     said = tools.Said(run_now, last.then_more)
-    return replace(judged, more=tuple(more), pet_names=tuple(dict.fromkeys(names)), said=said)
+    return replace(
+        judged,
+        more=tuple(more),
+        pet_names=tuple(dict.fromkeys(names)),
+        first_pets=judged.pet_names,
+        said=said,
+    )
 
 
 def _chained_card(
@@ -685,22 +699,38 @@ def _chained_card(
     # 이어 고른(또는 같은 응답의) 쓰기 도구 -> 카드 판정
     # 쓰기 아님·대상 번호 없음이면 None
     # 같은 도구는 새 명령(돌려받은 카드 없음)이고 쓰기 동사 수가 남았고 값이 다를 때만 (에이전트 ④)
+    # 반려동물마다 따로 부른 같은 도구(2026-12-01) : pet_name이 앞서 고른 같은 도구 호출들과
+    # 겹치지 않는 아이면 쓰기 동사 수·같은 값과 상관없이 받음("누리 4.5 코코 5.6 기록해 줘")
     card = tools.card_entry(call.name)
     if call.args is None or card is None:
         logger.info("이어 고른 도구 쓰기 아님: %s", call.name)
         return None
     again = call.name in picked
-    if again and (priors or len(picked) >= rules.write_count(text)):
+    per_pet = again and _other_pet(chosen, call)
+    if again and (priors or (not per_pet and len(picked) >= rules.write_count(text))):
         logger.info("같은 쓰기 도구 두 번 버림: %s", call.name)
         return None
     nxt = _card_judged(text, call, card, today, None, now, priors)
     if nxt.intent.kind is not IntentKind.ACTION:
         logger.info("이어 고른 쓰기 도구 대상 번호 없음: %s", call.name)
         return None
+    if per_pet:
+        logger.info("반려동물마다 부른 같은 쓰기 도구: %s", call.name)
+        return nxt
     if again and _repeats(chosen, call.name, nxt.action or {}):
         logger.info("같은 쓰기 도구 같은 값 버림: %s", call.name)
         return None
     return nxt
+
+
+def _other_pet(chosen: Sequence[dict], call: tools.ToolCall) -> bool:
+    """이 호출의 pet_name이 앞서 고른 같은 도구 호출들의 이름과 겹치지 않는 다른 아이인지
+    앞 호출이 이름 없이 불렸으면(그 카드가 문장의 아이 모두를 맡음) 거짓"""
+    own = {name for name in catalog.said_pet_names(call.raw or {})}
+    if not own:
+        return False
+    before = [set(item.get("pets") or ()) for item in chosen if item.get("tool") == call.name]
+    return all(names and names.isdisjoint(own) for names in before)
 
 
 def _cancel(task: "asyncio.Task | None") -> None:
@@ -3464,11 +3494,14 @@ async def _action_reply(
     entry = tools.card_entry(judged.tool)
     if entry is None:
         raise AppError("INVALID_REQUEST", 400, "모르는 도구입니다.")
+    first_pets = judged.first_pets if judged.more else judged.pet_names
     picked = [(entry, judged.action or {}, judged.rejected)]
-    for tool, values, rejected in judged.more:
+    said_pets = [first_pets]
+    for tool, values, rejected, pet_names in judged.more:
         more = tools.card_entry(tool)
         if more is not None:
             picked.append((more, values, rejected))
+            said_pets.append(pet_names)
     priors = turn.priors()
     # 고치기(여러 명령 ②) : 고른 도구가 모두 돌려받은 목록 안이면 나머지 카드는 그대로
     prior_tools = [draft.tool for draft in priors]
@@ -3481,17 +3514,19 @@ async def _action_reply(
     if keep:
         return _kept_cards(picked, judged, priors, pets, named, turn.pet_sn)
     # 두 마리 이상 이름 : 새 등록 카드를 이름마다 한 장씩 (2026-11-23). 넘치면 나누지 않음
-    groups = [_pet_groups(item, named) for item, *_ in picked]
+    # 호출마다 그 pet_name의 아이만 (2026-12-01) : 반려동물마다 따로 부른 카드는 다시 나누지 않음
+    owns = [_own_pets(named, names) for names in said_pets]
+    groups = [_pet_groups(item, own) for (item, *_), own in zip(picked, owns, strict=True)]
     if sum(len(group) or 1 for group in groups) > ACTION_MAX_CARDS:
         groups = [[] for _ in picked]
     cards: list[ActionCard] = []
-    for (item, values, rejected), group in zip(picked, groups, strict=True):
+    for (item, values, rejected), group, own in zip(picked, groups, owns, strict=True):
         prior = next((draft for draft in priors if draft.tool == item.name), None)
         if prior is None:
             values = _carry_lesion(item, values, priors)
         draft_pet = prior.values.get(catalog.PET_SN) if prior is not None else None
         target = prior.target_text if prior is not None else None
-        for pets_of in group or [named]:
+        for pets_of in group or [own]:
             cards.append(
                 action_card(item, values, pets, pets_of, draft_pet, turn.pet_sn, rejected, target)
             )
@@ -3518,6 +3553,14 @@ def _carry_lesion(entry: "catalog.CatalogEntry", values: dict, priors: list[Acti
         if name in entry.params and carried.get(name) is None and value not in (None, ""):
             carried[name] = value
     return carried
+
+
+def _own_pets(named: list[PetInfo], names: Sequence[str]) -> list[PetInfo]:
+    """문장 속 이름에 걸린 아이 중 이 호출의 pet_name에 든 아이(2026-12-01)
+    pet_name이 없거나 문장의 아이와 하나도 안 겹치면 문장의 아이 그대로"""
+    said = {re.sub(r"\s+", "", name) for name in names}
+    own = [pet for pet in named if pet.pet_nm in said]
+    return own or named
 
 
 def _pet_groups(entry: "catalog.CatalogEntry", named: list[PetInfo]) -> list[list[PetInfo]]:
