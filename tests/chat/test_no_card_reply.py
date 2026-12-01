@@ -90,7 +90,10 @@ def test_카드가_떠_있으면_drop_card는_그대로_카드를_버려야_한�
 
     assert done["execute"] is False
     assert done.get("action") is None
-    assert done["message"]["cnvrsCn"] == "지정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "지정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 async def _stream(chunks: tuple[str, ...]):
@@ -137,3 +140,41 @@ def test_한글로_시작하는_글은_첫_조각만_읽고_넘겨야_한다():
 
     assert name is None
     assert seen == ["네, "]
+
+
+# 2026-12-01 남은 메모 2 ① : 말 취소도 '취소됨 —' 결과 줄을 남김(다음 "아니 취소"가 봄, 방 1893)
+
+
+class ContextAgent(FakeToolAgent):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.seen: list[list[dict]] = []
+
+    async def decide(self, messages, max_tokens, today):
+        self.seen.append(messages)
+        return await super().decide(messages, max_tokens, today)
+
+
+def test_말_취소_저장_글에_카드마다_취소됨_결과_줄이_남아야_한다(client, java):
+    use_agent(client, FakeToolAgent(tools.DROP_CARD))
+    room = room_of(client, java, pet_sn=CHOCO)
+
+    done = done_of(send(client, room, "아니 취소", REPRESENT))
+
+    lines = done["message"]["cnvrsCn"].split("\n")
+    assert len(lines) == 2
+    assert lines[1].startswith("취소됨 — ")
+    assert lines[1].endswith("저장하지 않았어요.")
+    assert java.ai_messages(room)[-1]["cnvrsCn"] == done["message"]["cnvrsCn"]
+
+
+def test_말_취소_뒤_카드_없는_취소_말의_맥락에_취소됨_줄이_들어가야_한다(client, java):
+    use_agent(client, FakeToolAgent(tools.DROP_CARD))
+    room = room_of(client, java, pet_sn=CHOCO)
+    done_of(send(client, room, "아니 취소", REPRESENT))
+    agent = use_agent(client, ContextAgent(tools.DROP_CARD))
+
+    done = done_of(send(client, room, "아니 취소"))
+
+    assert done["message"]["cnvrsCn"] == service.NO_CARD_MESSAGE
+    assert "취소됨 — " in repr(agent.seen[-1])

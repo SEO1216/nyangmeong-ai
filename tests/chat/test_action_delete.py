@@ -164,7 +164,10 @@ def test_삭제_카드_취소_말은_삭제하지_않았어요(client, java):
 
     done = done_of(send(client, room, "아니", DRAFT))
 
-    assert done["message"]["cnvrsCn"] == "삭제하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "삭제하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
     assert done.get("action") is None
 
 

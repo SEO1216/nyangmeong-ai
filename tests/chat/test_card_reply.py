@@ -107,7 +107,10 @@ def test_drop_card를_고르면_카드를_버려야_한다(client, java):
 
     assert done["execute"] is False
     assert done.get("action") is None
-    assert done["message"]["cnvrsCn"] == "지정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "지정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_카드_없이_run_card를_고르면_실행_지시가_없어야_한다(client, java):

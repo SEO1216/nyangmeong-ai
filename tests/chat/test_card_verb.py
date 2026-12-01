@@ -195,7 +195,10 @@ def test_대표_지정_카드_취소_말은_지정하지_않았어요(client, ja
 
     done = done_of(send(client, room, "아니", REPRESENT))
 
-    assert done["message"]["cnvrsCn"] == "지정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "지정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_다른_동사_카드에_수락해_줘는_실행하지_않는다(client, java):

@@ -134,7 +134,10 @@ def test_취소_말은_카드_없이_끝낸다(client, java):
     assert len(agent.decides) == 1
     assert done["action"] is None
     assert done["execute"] is False
-    assert done["message"]["cnvrsCn"] == ACTION_DROP_MESSAGE
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == ACTION_DROP_MESSAGE
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_돌려받은_카드가_없으면_확인_말도_지금_흐름이다(client, java):
@@ -185,4 +188,7 @@ def test_수정_카드에_취소_말이면_수정하지_않았어요를_저장�
 
     done = done_of(send(client, room, "아니", action={"tool": PET_UPDATE, "input": PET_FULL}))
 
-    assert done["message"]["cnvrsCn"] == "수정하지 않았어요."
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == "수정하지 않았어요."
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)

@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from app.chat import rules, service, turnlog
+from app.chat import clients, rules, service, turnlog
 from app.chat.schemas import ActionCard
 from app.core.config import get_settings
 from tests.chat.fakes import FakeToolAgent
@@ -277,3 +277,38 @@ def test_카드라는_말이_든_확인_카드_글이_두_번이면_카드_요�
     [(draft, _, _), _] = agent.card_texts
     assert saved == draft.splitlines()[0]
     assert "카드" not in saved
+
+
+# 2026-12-01 남은 메모 2 ② : '이대로 …할까요?'도 틀 물음, 확인 카드 글의 '…할게요'도 막음
+
+
+@pytest.mark.parametrize(
+    "lead", ["이대로 기록할까요?\n", "이 내용으로 저장해 둘까요?\n", "체중을 기록할게요.\n"]
+)
+def test_할까요_물음이나_할게요_약속으로_쓴_확인_카드_글이_두_번이면_카드_요약_줄만_저장해야_한다(
+    client, java, lead
+):
+    agent = RewriteAgent(lambda draft: lead + draft)
+
+    _, saved = _turn(client, java, agent, ASK_SAID)
+
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft.splitlines()[0]
+
+
+def test_바로_실행_글의_할게요는_막지_않아야_한다():
+    assert service._card_text_keeps(
+        DEL_DRAFT, DEL_DRAFT.replace("삭제할게요.", "지울게요."), [], True
+    )
+
+
+def test_바로_실행_글에_확인해_달라는_말이_있으면_다시_써야_한다():
+    text = DEL_DRAFT + " 아래 내용을 확인해 주세요."
+
+    assert not service._card_text_keeps(DEL_DRAFT, text, [], True)
+
+
+def test_카드_글_지시에_할까요_예시가_없어야_한다():
+    for note in (clients.CARD_TEXT_SYSTEM, clients.CARD_ASK_FREE_NOTE):
+        assert "이대로 등록할까요" not in note
+        assert "할까요?'로 묻지 않" in note or "물음을 쓰지 않는다" in note

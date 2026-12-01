@@ -234,7 +234,10 @@ def test_카드_여럿에_취소_말이면_모두_버린다(client, java):
     assert len(agent.decides) == 1
     assert done["actions"] is None
     assert done["action"] is None
-    assert done["message"]["cnvrsCn"] == ACTION_DROP_MESSAGE
+    # 2026-12-01 남은 메모 2 ① : 말 취소 글 뒤에 버튼 취소와 같은 '취소됨 —' 결과 줄
+    first, *dropped = done["message"]["cnvrsCn"].split("\n")
+    assert first == ACTION_DROP_MESSAGE
+    assert dropped and all(line.startswith("취소됨 — ") for line in dropped)
 
 
 def test_한_카드만_고치면_나머지_카드는_그대로_돌려준다(client, java):
