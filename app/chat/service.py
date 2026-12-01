@@ -4737,7 +4737,8 @@ IMAGE_MESSAGES = {
         "골라 주세요."
     ),
     ImageIntentKind.CHARACTER: "캐릭터 만들기로 이어 갈게요.",
-    ImageIntentKind.EXPENSE_RECEIPT: "가계부 영수증은 본창 가계부에서 등록할 수 있어요.",
+    # 결과 요약·지출 등록 카드는 expense-card가 저장 (2026-12-01)
+    ImageIntentKind.EXPENSE_RECEIPT: "가계부 영수증 분석으로 이어 갈게요.",
     ImageIntentKind.SKIN: "피부 분석으로 이어 갈게요.",
     ImageIntentKind.EYE: "눈 분석으로 이어 갈게요.",
 }
