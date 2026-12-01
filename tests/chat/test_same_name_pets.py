@@ -273,7 +273,7 @@ def test_카드가_여럿이고_종_품종으로_못_가르면_칩에서_고르�
     ]
 
 
-def test_카드가_여럿이어도_같은_이름이_아닌_빈_칸은_지금_번호_줄이어야_한다(client, java):
+def test_카드가_여럿이어도_같은_이름이_아닌_빈_칸은_이름_줄이어야_한다(client, java):
     health = {"daily_rcd_idct_cd": "HLTC0014", "rcd_ymd": "2026-09-27", "rcd_nvl": 4.2}
     use_agent(
         client, SequenceAgent(("draft_daily_health_record", health), ("draft_schedule", HOSPITAL))
@@ -285,5 +285,5 @@ def test_카드가_여럿이어도_같은_이름이_아닌_빈_칸은_지금_번
     )
 
     text = evs[-1][1]["message"]["cnvrsCn"]
-    assert text.endswith("아직 1번의 기록 날짜가 비어 있어요. 말로 알려 주세요.")
+    assert text.endswith("아직 초코의 기록 날짜가 비어 있어요. 말로 알려 주세요.")
     assert "둘이에요" not in text
