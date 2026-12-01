@@ -12,6 +12,7 @@ from app.chat.service import (
     RECEIPT_CHECK_FAILED,
     RECEIPT_NEEDS_FORM,
     RECEIPT_NO_TOOL,
+    hide_card_lines,
     receipt_rows,
     split_discount,
 )
@@ -128,7 +129,7 @@ def recognized(ocr: dict = NO_SECTION, **extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 # 카드 값 규칙 (receiptUtils.js와 같음)

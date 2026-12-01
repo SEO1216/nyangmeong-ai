@@ -8,6 +8,7 @@ from app.chat import rules
 from app.chat.service import (
     ACTION_DROP_MESSAGE,
     ACTION_EXECUTE_MESSAGE,
+    hide_card_lines,
 )
 from tests.chat.fakes import FakeCardReplyAgent, FakeToolAgent
 from tests.chat.test_action import send
@@ -82,7 +83,7 @@ def test_카드_턴은_요약과_확인_말_안내를_저장한다(client, java)
     assert "'등록해 줘'" in text
     assert done["action"]["tool"] == HEALTH
     assert done["execute"] is False
-    assert java.ai_messages(room)[-1]["cnvrsCn"] == text
+    assert hide_card_lines(java.ai_messages(room)[-1]["cnvrsCn"]) == text
 
 
 def test_빈_칸이_있는_카드_턴은_빈_칸을_말로_묻는다(client, java):

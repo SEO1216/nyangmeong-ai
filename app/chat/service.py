@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pydantic.alias_generators import to_camel
 
 from app.chat import agentstate, catalog, rules, tools, turnlog
@@ -82,6 +82,7 @@ from app.chat.schemas import (
     LesionCardResult,
     LesionKind,
     LesionResult,
+    PendingActions,
     PetChoice,
     ReceiptCardRequest,
     ReceiptCardResult,
@@ -446,8 +447,12 @@ async def get_conversation(repo: ConversationRepository, room_sn: int) -> Conver
     room = await repo.get_room(room_sn)
     inner = room.model_dump(exclude={"smry_cn", "smry_end_msg_seq"})
     detail = ConversationDetail.model_validate(inner)
-    # 인식 실패 영수증 번호 숨은 줄은 뗌 (2026-11-30)
-    return detail.model_copy(update={"messages": [_shown(m) for m in detail.messages]})
+    # 인식 실패 영수증 번호·처리 전 카드 숨은 줄은 뗌 (2026-11-30·12-01)
+    shown = [_shown(m) for m in detail.messages]
+    # FN-AIM-012-16 : 가장 최근 묶음의 처리 전 카드, 다른 창·기기에서 되살림
+    return detail.model_copy(
+        update={"messages": shown, "pending_actions": pending_actions(detail.messages)}
+    )
 
 
 async def delete_conversation(repo: ConversationRepository, room_sn: int) -> None:
@@ -1789,7 +1794,7 @@ async def prepare_turn(
     return Turn(
         room_sn,
         _rule_question(question),
-        room.messages,
+        _context_messages(room.messages),
         room.pet_sn,
         draft,
         action,
@@ -1864,7 +1869,8 @@ def _transcript(messages: list[ConversationMessage]) -> str:
     # 날짜를 붙여 요약에 남김 : 오래된 방의 지난 일을 지금 일로 읽지 않게
     return "\n".join(
         f"[{m.reg_dt.month}월 {m.reg_dt.day}일] "
-        f"{'회원' if m.role_cd == ROLE_USER else 'AI'}: {m.cnvrs_cn.removesuffix(DISCLAIMER)}"
+        f"{'회원' if m.role_cd == ROLE_USER else 'AI'}: "
+        f"{hide_card_lines(m.cnvrs_cn).removesuffix(DISCLAIMER)}"
         for m in messages
     )
 
@@ -2129,7 +2135,7 @@ async def _run_turn(
                     False,
                     _left(turn_started),
                 )
-                saved = await _save(repo, turn.room_sn, repeat_text, True)
+                saved = await _save(repo, turn.room_sn, repeat_text, True, cards)
                 emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
                 return
             if runs:
@@ -2158,7 +2164,7 @@ async def _run_turn(
             ask_text = await card_message(
                 agent, context, action_ask_message(cards, text), cards, False, _left(turn_started)
             )
-            saved = await _save(repo, turn.room_sn, ask_text, True)
+            saved = await _save(repo, turn.room_sn, ask_text, True, cards)
             emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         else:
             # RECEIPT는 SCR-AIM-013에서 잇는다
@@ -2292,7 +2298,8 @@ async def _search_answer(
         # FN-AIM-002-03 : 건강 관련 응답만 고지를 본문 끝에 포함해 저장, 미완료 답변 제외
         emit(("delta", {"text": DISCLAIMER}))
         text += DISCLAIMER
-    message = await _save(repo, turn.room_sn, text, complete)
+    pending_cards = [action] if action is not None and not execute else []
+    message = await _save(repo, turn.room_sn, text, complete, pending_cards)
     if follow_shortcuts:
         shortcut = follow_shortcuts[0]
     # FN-AIM-002-04 : 확인 카드가 같이 나가는 턴은 바로가기 없음
@@ -2583,7 +2590,7 @@ async def continue_turn(
     return Turn(
         room_sn,
         _rule_question(question),
-        room.messages,
+        _context_messages(room.messages),
         room.pet_sn,
         summary=getattr(room, "smry_cn", None),
         summary_end=getattr(room, "smry_end_msg_seq", None),
@@ -2622,16 +2629,24 @@ async def _retitle(
 
 
 async def _save(
-    repo: ConversationRepository, room_sn: int, text: str, complete: bool
+    repo: ConversationRepository,
+    room_sn: int,
+    text: str,
+    complete: bool,
+    cards: Sequence[ActionCard] = (),
 ) -> ConversationMessage | None:
     # 저장 실패해도 이미 보낸 답변 유지 (1,000자 상한 없음, 2026-10-28 결정)
+    # FN-AIM-012-16 : 처리 전 카드는 저장 글 끝 숨은 줄, 응답 글에서는 뗌
+    saved_text = with_card_line(text, cards) if complete else text
     try:
-        return await repo.add_message(room_sn, ROLE_AI, text, cmptn_yn=complete)
+        saved = await repo.add_message(room_sn, ROLE_AI, saved_text, cmptn_yn=complete)
     except (AppError, BackendError) as error:
         logger.warning(
             "AI 답변 저장 실패: %d자 cmptnYn=%s (%s)", len(text), complete, type(error).__name__
         )
         return None
+    # 테스트 가짜 저장소는 None을 돌려줄 수 있음
+    return _shown(saved) if saved is not None else None
 
 
 @dataclass(frozen=True)
@@ -2918,8 +2933,145 @@ def hide_receipt_number(text: str) -> str:
     return _RECEIPT_NUMBER_STRIP.sub("", text)
 
 
+# FN-AIM-012-16 : 처리 전 카드 숨은 줄 (2026-12-01, 사람 결정 테이블 변경 없이)
+# - 카드를 준 AI 메시지 끝 "<!--cards:[…]-->", 처리 결과 메시지 끝 "<!--card-done:<msgSn>#<순번>-->"
+# - call·params·rules는 되살릴 때 지금 도구 목록으로 다시 만듦
+_CARDS_LINE = re.compile(r"\n*^<!--cards:(.*)-->$", re.M)
+_CARD_DONE_LINE = re.compile(r"\n*^<!--card-done:(\d+)#(\d+)-->$", re.M)
+# Java AI 메시지 cnvrsCn 상한(ConversationMessageCreateRequest)
+SAVED_TEXT_MAX = 10_000
+_CARD_KEEP = {"tool", "values", "missing", "pet_choices", "pet_nm", "notice", "target_text"}
+
+
+def _one(card: ActionCard | None) -> list[ActionCard]:
+    return [card] if card is not None else []
+
+
+def with_card_line(text: str, cards: Sequence[ActionCard]) -> str:
+    if not cards:
+        return text
+    items = [
+        card.model_dump(mode="json", by_alias=True, include=_CARD_KEEP, exclude_defaults=True)
+        for card in cards
+    ]
+    line = "<!--cards:" + json.dumps(items, ensure_ascii=False, separators=(",", ":")) + "-->"
+    joined = f"{text}\n\n{line}"
+    if len(joined) > SAVED_TEXT_MAX:
+        # 상한을 넘으면 그 카드는 되살리지 않음(요약 글만)
+        logger.warning("처리 전 카드 숨은 줄 생략: %d자 카드 %d장", len(joined), len(cards))
+        return text
+    return joined
+
+
+def hide_card_lines(text: str) -> str:
+    return _CARD_DONE_LINE.sub("", _CARDS_LINE.sub("", text))
+
+
+def _context_messages(messages: list[ConversationMessage]) -> list[ConversationMessage]:
+    # LLM 맥락·턴 로그용 : 카드 숨은 줄만 뗌(영수증 번호 줄은 맥락에 남김)
+    return [
+        m
+        if (text := hide_card_lines(m.cnvrs_cn)) == m.cnvrs_cn
+        else m.model_copy(update={"cnvrs_cn": text})
+        for m in messages
+    ]
+
+
+@dataclass(frozen=True)
+class _LatestCards:
+    msg_sn: int
+    items: list[dict]
+    done: set[int]
+
+
+def _latest_cards(messages: Sequence[ConversationMessage]) -> _LatestCards | None:
+    """가장 최근 카드 메시지와 그 뒤 처리 표시 : 그 사이에 카드 없는 AI 답이 있으면 None"""
+    done: set[tuple[int, int]] = set()
+    for message in reversed(messages):
+        if message.role_cd != ROLE_AI:
+            continue
+        marks = _CARD_DONE_LINE.findall(message.cnvrs_cn)
+        if marks:
+            done.update((int(sn), int(no)) for sn, no in marks)
+            continue
+        found = _CARDS_LINE.search(message.cnvrs_cn)
+        if found is None:
+            return None
+        try:
+            items = json.loads(found.group(1))
+        except ValueError:
+            items = None
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            logger.warning("처리 전 카드 숨은 줄 깨짐: msg=%d", message.ai_cnvrs_msg_sn)
+            return None
+        sn = message.ai_cnvrs_msg_sn
+        return _LatestCards(sn, items, {no for msg, no in done if msg == sn})
+    return None
+
+
+def _restored_card(item: dict) -> ActionCard | None:
+    entry = tools.card_entry(item.get("tool"))
+    if entry is None:
+        return None
+    try:
+        return ActionCard.model_validate(
+            item
+            | {
+                "tool": entry.name,
+                "domain": entry.domain,
+                "label": entry.label,
+                "call": entry.call.model_dump(exclude_none=True),
+                "params": catalog.card_params(entry),
+                "rules": catalog.card_rules(entry),
+            }
+        )
+    except ValidationError:
+        logger.warning("처리 전 카드 되살리기 실패: %s", entry.name)
+        return None
+
+
+def pending_actions(messages: Sequence[ConversationMessage]) -> PendingActions | None:
+    latest = _latest_cards(messages)
+    if latest is None:
+        return None
+    cards = [
+        card
+        for no, item in enumerate(latest.items)
+        if no not in latest.done and (card := _restored_card(item)) is not None
+    ]
+    return PendingActions(ai_cnvrs_msg_sn=latest.msg_sn, actions=cards) if cards else None
+
+
+def with_card_done(
+    text: str, messages: Sequence[ConversationMessage], request: ActionResultRequest
+) -> str:
+    """처리한 카드 표시 : 같은 도구에 저장된 input이 결과 input에 모두 같게 든 첫 미처리 카드
+    - 그런 카드가 없으면 같은 도구의 첫 미처리 카드(꺼진 조건부 칸은 결과에서 빠짐)"""
+    latest = _latest_cards(messages)
+    if latest is None:
+        return text
+    same = [
+        no
+        for no, item in enumerate(latest.items)
+        if no not in latest.done and item.get("tool") == request.tool
+    ]
+    exact = [
+        no
+        for no in same
+        if all(
+            request.values.get(name) == value
+            for name, value in (latest.items[no].get("input") or {}).items()
+            if value is not None
+        )
+    ]
+    picked = (exact or same or [None])[0]
+    if picked is None:
+        return text
+    return f"{text}\n\n<!--card-done:{latest.msg_sn}#{picked}-->"
+
+
 def _shown(message: ConversationMessage) -> ConversationMessage:
-    text = hide_receipt_number(message.cnvrs_cn)
+    text = hide_receipt_number(hide_card_lines(message.cnvrs_cn))
     return message if text == message.cnvrs_cn else message.model_copy(update={"cnvrs_cn": text})
 
 
@@ -3196,7 +3348,7 @@ async def save_receipt_card(
     request: ReceiptCardRequest,
     agent: ToolAgent | None = None,
 ) -> ReceiptCardResult:
-    """영수증 분석 결과 요약 AI 메시지 + 영수증 저장 확인 카드(카드는 미저장)
+    """영수증 분석 결과 요약 AI 메시지 + 영수증 저장 확인 카드(카드는 저장 글 숨은 줄)
     - 줄 배정이 필요하면(구역 이름 불일치·반려동물 없음) 카드 없이 NEEDS_FORM
     - 도구 목록에 없으면 NO_TOOL"""
     ocr = request.ocr
@@ -3238,7 +3390,7 @@ async def save_receipt_card(
                 lines += _missing_lines([card]) or [ACTION_ASK_CONFIRM]
                 logger.info("영수증 저장 카드: %d줄 약 못 실음 %d", len(rows), skipped)
     text = await analysis_text(agent, lines[:1], lines[1:], card)
-    text = with_receipt_number(text, request.result, request.recpt_sn)
+    text = with_card_line(with_receipt_number(text, request.result, request.recpt_sn), _one(card))
     saved: list[ConversationMessage] = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
@@ -3326,7 +3478,7 @@ async def save_expense_card(
     request: ExpenseCardRequest,
     agent: ToolAgent | None = None,
 ) -> ExpenseCardResult:
-    """가계부 영수증 분석 결과 요약 AI 메시지 + 지출 등록 확인 카드(카드는 미저장)
+    """가계부 영수증 분석 결과 요약 AI 메시지 + 지출 등록 확인 카드(카드는 저장 글 숨은 줄)
     - 인식 실패·오류·취소는 요약만, 도구 목록에 없으면 NO_TOOL"""
     lines = [expense_result_message(request)]
     card: ActionCard | None = None
@@ -3347,8 +3499,9 @@ async def save_expense_card(
     saved: list[ConversationMessage] = []
     if request.cnvrs_cn is not None:
         saved.append(await repo.add_message(room_sn, ROLE_USER, request.cnvrs_cn))
-    saved.append(await repo.add_message(room_sn, ROLE_AI, text))
-    return ExpenseCardResult(messages=saved, action=card, no_card_reason=reason)
+    saved.append(await repo.add_message(room_sn, ROLE_AI, with_card_line(text, _one(card))))
+    shown = [_shown(message) for message in saved]
+    return ExpenseCardResult(messages=shown, action=card, no_card_reason=reason)
 
 
 def _rejected(entry: "catalog.CatalogEntry", values: dict, card: dict) -> list[str]:
@@ -3490,7 +3643,7 @@ async def fill_current_values(card: ActionCard, reader: ToolReader) -> ActionCar
 async def _action_reply(
     text: str, turn: Turn, judged: Judged, register: RegisterDeps
 ) -> list[ActionCard]:
-    # 카드는 미저장 : 결과만 action-result로 텍스트 요약 저장
+    # 카드는 저장 글 숨은 줄(FN-AIM-012-16) : 결과는 action-result로 텍스트 요약 저장
     entry = tools.card_entry(judged.tool)
     if entry is None:
         raise AppError("INVALID_REQUEST", 400, "모르는 도구입니다.")
@@ -4009,7 +4162,7 @@ async def _action_answer(
     missing = _missing_lines(cards)
     if missing:
         ask = await _worded_answer(agent, context, "\n".join(missing), cards, False)
-        saved = await _save(repo, turn.room_sn, ask, True)
+        saved = await _save(repo, turn.room_sn, ask, True, cards)
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
     # 자기 동사가 있는 삭제류 카드(해제 등)는 LLM이 확인으로 고르면 "응"도 실행 (2026-11-28 추가-4)
@@ -4019,7 +4172,7 @@ async def _action_answer(
         confirm = await _worded_answer(
             agent, context, ACTION_DELETE_CONFIRM, cards, False, CARD_GUIDE_NOTE
         )
-        saved = await _save(repo, turn.room_sn, confirm, True)
+        saved = await _save(repo, turn.room_sn, confirm, True, cards)
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
     logger.info("확인 카드 실행 지시: %s", ", ".join(card.tool for card in cards))
@@ -4068,7 +4221,7 @@ async def _keep_cards(
         retry = await card_message(
             agent, [], retry, cards, False, min(limit_sec, ANSWER_TEXT_SEC), note=CARD_GUIDE_NOTE
         )
-    saved = await _save(repo, turn.room_sn, retry, True)
+    saved = await _save(repo, turn.room_sn, retry, True, cards)
     if not cards:
         emit(("done", AnswerDone(message=saved)))
         return
@@ -4468,7 +4621,10 @@ async def save_action_result(
     errors = _error_fields(request)
     turnlog.card_result(room_sn, entry.name, request.status.value, len(errors))
     text = _result_text(request.status, entry, values, head, errors, request.target_text)
-    return await repo.add_message(room_sn, ROLE_AI, text)
+    # FN-AIM-012-16 : 처리한 카드 표시(숨은 줄), 되살릴 때 그 카드를 뺌
+    room = await repo.get_room(room_sn)
+    text = with_card_done(text, room.messages, request)
+    return _shown(await repo.add_message(room_sn, ROLE_AI, text))
 
 
 async def _inspection_head(
@@ -4739,7 +4895,7 @@ async def save_checkup_card(
     request: CheckupCardRequest,
     agent: ToolAgent | None = None,
 ) -> CheckupCardResult:
-    """검사결과지 분석 결과 요약 AI 메시지 + 검사 수치 저장 확인 카드(카드는 미저장)
+    """검사결과지 분석 결과 요약 AI 메시지 + 검사 수치 저장 확인 카드(카드는 저장 글 숨은 줄)
     - 검진기록 1건이면 카드에 채우고, 여럿이면 빈 칸으로 두고 최근 3건을 글로 보인다
     - Java 읽기가 실패하면 저장 없이 오류(502)"""
     if request.result is not CheckupResult.RECOGNIZED:
@@ -4794,8 +4950,8 @@ async def save_checkup_card(
                 lines += [f"{no}. {_record_text(r)}" for no, r in enumerate(picks, start=1)]
             logger.info("검사 수치 확인 카드: %d줄 검진기록 %d건", len(rows), len(records))
     text = await analysis_text(agent, lines[:1], lines[1:], card)
-    saved = await repo.add_message(room_sn, ROLE_AI, text)
-    return CheckupCardResult(messages=[saved], action=card, no_card_reason=reason)
+    saved = await repo.add_message(room_sn, ROLE_AI, with_card_line(text, _one(card)))
+    return CheckupCardResult(messages=[_shown(saved)], action=card, no_card_reason=reason)
 
 
 # 대화창 피부·눈 분석 결과 카드 (SCR-AIM-013, 2026-11-24)
@@ -4911,7 +5067,7 @@ async def save_lesion_card(
     request: LesionCardRequest,
     agent: ToolAgent | None = None,
 ) -> LesionCardResult:
-    """피부·눈 분석 결과 요약 AI 메시지 + 지속 관찰 항목 확인 카드(카드는 미저장)"""
+    """피부·눈 분석 결과 요약 AI 메시지 + 지속 관찰 항목 확인 카드(카드는 저장 글 숨은 줄)"""
     title = LESION_TITLES[request.kind]
     prefix = f"{title} 분석 — "
     if request.rslt is not LesionResult.ANALYZED:
@@ -4968,5 +5124,5 @@ async def save_lesion_card(
             request.rule_version,
         )
     text = await analysis_text(agent, lines[:facts], lines[facts:], card)
-    saved = await repo.add_message(room_sn, ROLE_AI, text)
-    return LesionCardResult(messages=[saved], action=card)
+    saved = await repo.add_message(room_sn, ROLE_AI, with_card_line(text, _one(card)))
+    return LesionCardResult(messages=[_shown(saved)], action=card)

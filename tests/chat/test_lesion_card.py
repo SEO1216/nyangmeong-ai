@@ -8,7 +8,7 @@ import pytest
 
 from app.chat import catalog, rules, tools
 from app.chat.schemas import ROLE_AI
-from app.chat.service import ACTION_ASK_CONFIRM, LESION_NO_TOOL
+from app.chat.service import ACTION_ASK_CONFIRM, LESION_NO_TOOL, hide_card_lines
 from tests.chat.conftest import AJAX
 from tests.chat.fakes import fake_catalog, fake_catalog_json
 from tests.chat.test_messages import MessageJava
@@ -62,7 +62,7 @@ def analyzed(kind: str = "SKIN", **extra) -> dict:
 
 
 def saved(java: MessageJava, room: int) -> list[tuple[str, str]]:
-    return [(m["roleCd"], m["cnvrsCn"]) for m in java.rooms[room]["messages"][1:]]
+    return [(m["roleCd"], hide_card_lines(m["cnvrsCn"])) for m in java.rooms[room]["messages"][1:]]
 
 
 def test_피부_판정이면_요약을_저장하고_부위를_비운_관찰_항목_카드를_준다(client, java):

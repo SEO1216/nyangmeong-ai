@@ -4,6 +4,7 @@
 import pytest
 
 from app.chat import rules
+from app.chat.service import hide_card_lines
 from tests.chat.test_action import send
 from tests.chat.test_action_multi import HEALTH, WEIGHT_RAW, done_of
 from tests.chat.test_card_text_retry import ASK_SAID, LEAD, StepAgent
@@ -33,7 +34,7 @@ def test_영어_메타_글이_든_글은_다시_쓰게_해야_한다(client, jav
     done_of(send(client, room, ASK_SAID))
 
     [(draft, _, _), _] = agent.card_texts
-    assert java.rooms[room]["messages"][-1]["cnvrsCn"] == LEAD + draft
+    assert hide_card_lines(java.rooms[room]["messages"][-1]["cnvrsCn"]) == LEAD + draft
     assert "영어" in agent.card_notes[1]
 
 

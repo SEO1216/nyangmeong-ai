@@ -53,7 +53,7 @@ def _turn(client, java, agent: FakeToolAgent, said: str) -> tuple[dict, str]:
     use_agent(client, agent)
     room = room_of(client, java, pet_sn=CHOCO)
     done = done_of(send(client, room, said))
-    return done, java.rooms[room]["messages"][-1]["cnvrsCn"]
+    return done, service.hide_card_lines(java.rooms[room]["messages"][-1]["cnvrsCn"])
 
 
 def test_바로_실행_턴은_LLM이_다시_쓴_글을_저장해야_한다(client, java):
@@ -242,7 +242,8 @@ def _care_turn(client, java, chunks: tuple[str, ...]) -> tuple[dict, str, str]:
     use_reader(client, FakeToolReader([{"careArtclSn": 7, "careArtclNm": "산책"}]))
     room = room_of(client, java, pet_sn=CHOCO)
     evs = events(send(client, room, CARE_SAID))
-    return evs[-1][1], deltas(evs), java.rooms[room]["messages"][-1]["cnvrsCn"]
+    saved = service.hide_card_lines(java.rooms[room]["messages"][-1]["cnvrsCn"])
+    return evs[-1][1], deltas(evs), saved
 
 
 CARE_SAID = "오늘 산책 완료 체크할까?"
