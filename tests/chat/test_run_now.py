@@ -186,7 +186,7 @@ def test_여러_카드_중_하나라도_빈_칸이면_모두_실행하지_않는
 
     assert done["execute"] is False
     assert len(done["actions"]) == 2
-    assert "1번" in done["message"]["cnvrsCn"]
+    assert "초코의 체중" in done["message"]["cnvrsCn"]
 
 
 def test_두_아이_카드도_한_번에_실행_지시한다(client, java):

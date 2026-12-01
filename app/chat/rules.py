@@ -822,6 +822,18 @@ _WRITE_VERB = re.compile(
 )
 
 
+# 쓰기 요청 말(2026-12-01 추가-2, 방 2062) : 쓰기 동사 + 부탁 끝말. "체중 기록 알려줘"는 아님
+_ASKS_WRITE = re.compile(
+    r"(?:(?:기록|등록|추가|저장|수정|변경|삭제)해|넣어|바꿔|고쳐|지워|잡아|만들어)"
+    r"(?:줘|줄래|주세요|주라|줄수있|주실래|주시겠)"
+)
+
+
+def asks_write(text: str) -> bool:
+    """쓰기를 부탁하는 말("체중 기록해 줄래?")이면 참 : 바로 답 의료 고지에서 뺌"""
+    return _ASKS_WRITE.search(re.sub(r"\s+", "", text)) is not None
+
+
 def write_count(text: str) -> int:
     """문장 속 쓰기 동사 수 : 이어 가기에서 이미 실행한 카드 수보다 많을 때만 새 카드를 바로 실행"""
     return len(_WRITE_VERB.findall(text))

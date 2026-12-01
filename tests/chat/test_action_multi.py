@@ -207,7 +207,7 @@ def test_카드_여럿에_확인_말이면_모두_실행을_지시한다(client,
     assert done["action"] == done["actions"][0]
 
 
-def test_빈_칸이_남은_카드가_있으면_실행하지_않고_그_카드_번호로_묻는다(client, java):
+def test_빈_칸이_남은_카드가_있으면_실행하지_않고_그_카드_반려동물_이름으로_묻는다(client, java):
     room, first = two_cards(client, java)
     cards = returned(first)
     cards[1]["input"] = {k: v for k, v in cards[1]["input"].items() if k != "schdlKndCd"}
@@ -220,7 +220,7 @@ def test_빈_칸이_남은_카드가_있으면_실행하지_않고_그_카드_�
     assert done["actions"][0]["missing"] == []
     assert done["actions"][1]["missing"]
     text = done["message"]["cnvrsCn"]
-    assert text.startswith("아직 2번의 ")
+    assert text.startswith("아직 초코의 일정 종류가")
     assert "1번" not in text
 
 
