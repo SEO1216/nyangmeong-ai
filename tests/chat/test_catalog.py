@@ -130,6 +130,8 @@ READ = {
     "list_pixel_characters",
     "list_point_ledgers",
     "list_sent_caregiver_invitations",
+    "list_received_caregiver_invitations",
+    "get_observation_photo",
     "list_shop_items",
     # 커뮤니티·플레이스(2026-11-11)
     "get_popular_photo",
@@ -168,6 +170,8 @@ READ_WITHOUT_CODES = {
     "list_pixel_characters",
     "list_point_ledgers",
     "list_sent_caregiver_invitations",
+    "list_received_caregiver_invitations",
+    "get_observation_photo",
     "get_popular_photo",
     "get_post",
     "list_comments",
@@ -464,6 +468,7 @@ NOTICE = {
     "list_inspection_values",
     "list_observation_items",
     "list_observation_cycles",
+    "get_observation_photo",
     "list_prescriptions",
 }
 

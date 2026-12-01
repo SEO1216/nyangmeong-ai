@@ -12,7 +12,12 @@ from app.chat.schemas import (
     RouteItem,
 )
 from app.core.auth import REQUESTED_WITH
-from app.core.backend import call_backend, external_error, get_backend_client
+from app.core.backend import (
+    call_backend,
+    external_error,
+    fetch_backend_file,
+    get_backend_client,
+)
 from app.core.config import Settings, get_settings
 
 # Java 대화 내부 API (2026-10-26 결정 : 저장·암호화·본인 대화 판정은 Java)
@@ -199,6 +204,9 @@ class ToolReader(Protocol):
     # body : 저장하지 않는 POST READ(저장 전 중복 확인 등, 2026-11-27)의 JSON 본문. 있으면 POST
     async def read(self, path: str, params: dict, body: dict | None = None) -> object: ...
 
+    # 파일 응답 READ(response: "file", 2026-12-01) : (Content-Type, 바이트). 4xx·5xx는 read와 같음
+    async def read_file(self, path: str, params: dict) -> tuple[str, bytes]: ...
+
 
 class JavaToolReader:
     """[READ 도구 실행]
@@ -224,6 +232,11 @@ class JavaToolReader:
             )
         return await call_backend(
             self._client, self._settings, "GET", path, params=params, headers=self._headers
+        )
+
+    async def read_file(self, path: str, params: dict) -> tuple[str, bytes]:
+        return await fetch_backend_file(
+            self._client, self._settings, path, params=params, headers=self._headers
         )
 
 

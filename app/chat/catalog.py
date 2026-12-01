@@ -46,6 +46,8 @@ PET_SN = "petSn"
 PET_SNS = "petSns"
 HR_INPUT = "hrInptYn"
 YEAR_MONTH = "yearMonth"
+# CatalogTool.response : 파일 응답 도구 (2026-12-01)
+RESPONSE_FILE = "file"
 _YEAR_MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 
 
@@ -136,6 +138,8 @@ class CatalogTool(BaseModel):
     call: CatalogCall
     params: dict[str, CatalogParam]
     rules: list[CatalogRule] = []
+    # 응답 종류 : 파일(사진 등 바이트)을 돌려주는 도구만 "file", 그 밖(JSON)은 None (2026-12-01)
+    response: str | None = None
 
 
 class ToolCatalogResponse(BaseModel):
@@ -280,6 +284,8 @@ class CatalogEntry:
     verb: str | None = None
     # LLM 칸 -> 값 목록 칸(array + values)의 고를 수 있는 값(선언 순서)
     value_lists: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Java 응답 종류(CatalogTool.response) : "file"이면 READ 결과가 JSON이 아니라 파일
+    response: str | None = None
 
 
 @dataclass(frozen=True)
@@ -478,6 +484,7 @@ def _entry(tool: CatalogTool, prompt: ToolPrompt) -> CatalogEntry:
         target_fields=tuple(prompt.target_fields),
         verb=prompt.verb,
         value_lists=value_lists,
+        response=tool.response,
     )
 
 

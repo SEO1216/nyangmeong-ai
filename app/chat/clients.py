@@ -553,6 +553,19 @@ class ReadMore(str):
     """follow 결과 글 : 이 결과 뒤 한 번 더 도구를 고를 수 있음 (READ 뒤 수정 카드, 2단계 ②)"""
 
 
+class ReadImage(ReadMore):
+    """[사진 READ 결과] 파일 응답 도구(response: "file", 2026-12-01)
+    - 글(str)은 사진 설명 한 줄 : 턴 로그·진행 기록에는 이 글만 남고 바이트는 남지 않음
+    - images : (media_type, base64) 목록. tool_result에 image 블록으로 붙임"""
+
+    images: tuple[tuple[str, str], ...]
+
+    def __new__(cls, text: str, images: Sequence[tuple[str, str]]) -> "ReadImage":
+        made = super().__new__(cls, text)
+        made.images = tuple(images)
+        return made
+
+
 class ToolFailed(str):
     """[이어 갈 실패 글] 에이전트 자율성 ① (2026-11-30)
     - tool_result에 is_error를 붙이고 ReadMore처럼 한 번 더 도구를 고를 수 있음
@@ -1379,7 +1392,15 @@ def no_card_word(result: str) -> str:
 
 
 def _tool_result(block_id: str, text: str) -> dict:
-    result = {"type": "tool_result", "tool_use_id": block_id, "content": text}
+    content: str | list[dict] = text
+    if isinstance(text, ReadImage):
+        # 사진 READ : 사진마다 image 블록 + 설명 글 블록
+        content = [
+            {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}
+            for kind, data in text.images
+        ]
+        content.append({"type": "text", "text": str(text)})
+    result = {"type": "tool_result", "tool_use_id": block_id, "content": content}
     if isinstance(text, ToolFailed):
         result["is_error"] = True
     return result

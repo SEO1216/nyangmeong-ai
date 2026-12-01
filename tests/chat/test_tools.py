@@ -106,6 +106,8 @@ def test_도구는_builtin_등록_READ이고_설명과_인자_스키마를_모�
             "list_pixel_characters",
             "list_point_ledgers",
             "list_sent_caregiver_invitations",
+            "list_received_caregiver_invitations",
+            "get_observation_photo",
             "list_shop_items",
             "get_popular_photo",
             "get_post",
