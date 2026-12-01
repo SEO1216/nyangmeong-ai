@@ -23,6 +23,7 @@ from app.chat.clients import (
     CARD_GUIDE_NOTE,
     CARD_RETRY_NOTE,
     CARD_RUN_NOTE,
+    NO_CARD_NOTE,
     PTC_CALL_LIMIT,
     TOOL_LIMIT,
     AnswerError,
@@ -290,6 +291,8 @@ ACTION_DELETE_CONFIRM = "지우려면 '삭제해 줘'라고 말해 주세요."
 CARDS_NOTE = "\n\n(대화창에 아직 실행하지 않은 확인 카드가 떠 있음: {cards})"
 # 카드 턴에 도구 고르기 장애 : 실행하지 않고 카드를 다시 줌 (2026-11-28)
 ACTION_RETRY_MESSAGE = "잠시 답을 정하지 못했어요. 아래 내용을 확인하고 다시 말해 주세요."
+# 카드 없는 취소·확인 말 (2026-12-01 자율성 ③ 남은 메모 ①) : 초안, LLM이 앞 대화에 맞게 다시 씀
+NO_CARD_MESSAGE = "지금 확인을 기다리는 내용이 없어요."
 ACTION_DELETE_TARGET_MISSING = (
     "지울 대상을 이 턴 읽기 결과에서 찾지 못해 카드를 띄우지 않음. "
     "어떤 것을 지울지 이름이나 날짜를 넣어 다시 말해 달라고 한두 문장으로 안내한다."
@@ -505,6 +508,8 @@ class Judged:
     said: tools.Said = tools.Said()
     # SEARCH 고정 안내 글(대상 못 찾음·없는 반려동물 이름, 추가-2 B) : 답하기 전에 LLM이 다시 씀
     fixed: str | None = None
+    # fixed를 다시 쓸 때 지시. 없으면 CARD_GUIDE_NOTE (카드 없는 취소 말, 2026-12-01)
+    fixed_note: str | None = None
 
 
 def _guide_shortcut(chunk_id: str) -> Intent | None:
@@ -590,6 +595,90 @@ async def judge_tools(
             text, context, agent, decision, judged, max_tokens, today, first_token_sec, now, priors
         )
     return judged
+
+
+# 글 답이 도구 이름뿐인지 볼 앞부분 길이 (2026-12-01 자율성 ③ 남은 메모 ①)
+_TOOL_NAME_PEEK = 40
+# 도구 이름으로 읽힐 수 있는 글자(영어·밑줄, 따옴표·백틱·공백). 다른 글자가 나오면 바로 넘김
+_TOOL_NAME_CHARS = re.compile(r"[A-Za-z_`'\"\s]*")
+
+
+def _is_tool_name(word: str) -> bool:
+    return (
+        word in tools.BUILTIN_MODELS
+        or tools.card_entry(word) is not None
+        or tools.read_entry(word) is not None
+    )
+
+
+async def _peek_tool_name(
+    stream: AsyncIterator[str],
+) -> tuple[str | None, AsyncIterator[str] | None]:
+    """글 답 스트림 앞 40자 안에서 글 전체가 도구 이름 하나뿐인지 본다
+    - 도구 이름이면 (이름, None) : 스트림은 끝까지 읽음
+    - 아니면 (None, 읽은 앞부분부터 다시 흘리는 스트림). 한글 등이 나오면 바로 멈춰 지연 없음"""
+    it = aiter(stream)
+    head = ""
+    ended = False
+    while len(head) < _TOOL_NAME_PEEK:
+        try:
+            head += await anext(it)
+        except StopAsyncIteration:
+            ended = True
+            break
+        if not _TOOL_NAME_CHARS.fullmatch(head):
+            break
+    word = head.strip().strip("`'\"").strip()
+    if ended and _is_tool_name(word):
+        return word, None
+    return None, _replay(head, it, ended)
+
+
+async def _tool_name_guard(
+    stream: AsyncIterator[str], agent: ToolAgent, context: list[dict]
+) -> AsyncIterator[str]:
+    """바로 답 글 스트림 : 글 전체가 도구 이름뿐이면 내보내지 않고 카드 없는 안내 글
+    (2026-12-01 자율성 ③ 남은 메모 ①). 답변을 흘릴 때 읽으므로 첫 글자 오류·시간 초과는 그대로"""
+    name, replay = await _peek_tool_name(stream)
+    if replay is not None:
+        async for chunk in replay:
+            yield chunk
+        return
+    logger.info("도구 이름만 쓴 글 답: %s", name)
+    yield await card_message(
+        agent, context, NO_CARD_MESSAGE, [], False, ANSWER_TEXT_SEC, note=NO_CARD_NOTE
+    )
+
+
+async def _replay(head: str, it: AsyncIterator[str], ended: bool) -> AsyncIterator[str]:
+    try:
+        if head:
+            yield head
+        if not ended:
+            async for chunk in it:
+                yield chunk
+    finally:
+        close = getattr(it, "aclose", None)
+        if close is not None:
+            await close()
+
+
+def _card_reply_judged(name: str, priors: Sequence[ActionDraft]) -> Judged:
+    """카드 실행·버리기(run_card·drop_card)를 고름
+    - 떠 있는 카드가 있으면 확인·취소 말
+    - 카드가 없으면(2026-12-01 자율성 ③ 남은 메모 ①) 안내 글 : 앞 대화에서 이미 취소·실행했으면
+      그렇게 LLM이 다시 씀(NO_CARD_NOTE), 고지 없음"""
+    if priors:
+        reply = rules.ACTION_CONFIRM if name == tools.RUN_CARD else rules.ACTION_CANCEL
+        return Judged(Intent(kind=IntentKind.ACTION), reply=reply)
+    logger.info("카드 없이 카드 도구: %s", name)
+    return Judged(
+        Intent(kind=IntentKind.SEARCH),
+        stream=_fixed(NO_CARD_MESSAGE),
+        notice=False,
+        fixed=NO_CARD_MESSAGE,
+        fixed_note=NO_CARD_NOTE,
+    )
 
 
 def with_cards(context: list[dict], priors: Sequence[ActionDraft]) -> list[dict]:
@@ -839,9 +928,9 @@ def _tool_judged(
                 notice = True
             # FN-AIM-002-04 : 질문 글이 룰 키워드에 걸리면 그 행을 바로가기로, 인사·잡담 제외
             shortcut = _keyword_shortcut(text) if not talk else None
-            return Judged(
-                Intent(kind=IntentKind.SEARCH), shortcut, stream=decision.text, notice=notice
-            )
+            # 글이 도구 이름뿐("drop_card", 방 1827)이면 그 글 대신 카드 없는 안내 (2026-12-01)
+            stream = _tool_name_guard(decision.text, agent, context)
+            return Judged(Intent(kind=IntentKind.SEARCH), shortcut, stream=stream, notice=notice)
         return Judged(Intent(kind=IntentKind.FALLBACK))
     if call.args is None:
         logger.info("도구 인자 거부: %s", call.name)
@@ -859,12 +948,7 @@ def _tool_judged(
             message=call.args.message,
         )
     if call.name in tools.CARD_REPLY_TOOLS:
-        if not priors:
-            # 떠 있는 카드 없이 실행·버리기 : 무엇을 원하는지 모름
-            logger.info("카드 없이 카드 도구: %s", call.name)
-            return Judged(Intent(kind=IntentKind.FALLBACK))
-        reply = rules.ACTION_CONFIRM if call.name == tools.RUN_CARD else rules.ACTION_CANCEL
-        return Judged(Intent(kind=IntentKind.ACTION), reply=reply)
+        return _card_reply_judged(call.name, priors)
     card = tools.card_entry(call.name)
     if card is not None:
         trace = read.trace if read is not None else None
@@ -2103,7 +2187,13 @@ async def _run_turn(
         if judged.fixed is not None:
             # 추가-2 B : 고정 안내 글을 앞 대화에 맞게 LLM이 다시 씀(실패면 고정 글)
             worded = await card_message(
-                agent, context, judged.fixed, [], False, _left(turn_started), note=CARD_GUIDE_NOTE
+                agent,
+                context,
+                judged.fixed,
+                [],
+                False,
+                _left(turn_started),
+                note=judged.fixed_note or CARD_GUIDE_NOTE,
             )
             judged = replace(judged, stream=_fixed(worded))
         emit(("intent", judged.intent))
