@@ -4280,6 +4280,8 @@ _CARD_ENGLISH = re.compile(r"[A-Za-z]{3,}")
 _CARD_FRAME = re.compile(r"이렇게\w*할까요")
 # 바로 실행 글의 끝난 일 말(검증 1회차 실측 "체중 기록을 남겼어요"·"기록을 완료했어요")
 _CARD_DONE = re.compile(r"(기록|등록|저장|수정|삭제|변경|추가|완료)(했|됐|되었)|남겼|바꿨|지웠")
+# 빈 칸 되물음 글 끝의 대신 하겠다는 말 (2026-12-01 자율성 ③ ⑪ "채워 드릴게요"·"보여 드릴게요")
+_CARD_PROMISE_END = re.compile(r"(드릴|할|둘)게요[.!~]*$")
 
 
 # 분석 카드 글 (2026-11-30 추가-1) : 카드 글과 같은 LLM 다시 쓰기, 이 시간이 넘으면 고정 글
@@ -4442,6 +4444,8 @@ def _card_text_problem(
             word = "".join(core.split())
             if word in plain and word not in flat:
                 return f"빈 칸 이름 '{core}'을 빠뜨렸다(이 이름을 글자 그대로 넣는다)"
+    if _missing_lines(cards) and _CARD_PROMISE_END.search(flat):
+        return "빈 칸 값을 묻지 않고 '…드릴게요'처럼 대신 하겠다는 말로 끝냈다"
     return None
 
 

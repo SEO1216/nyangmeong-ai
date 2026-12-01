@@ -117,3 +117,29 @@ def test_시간_초과면_다시_쓰지_않고_카드_요약_줄이어야_한다
 
     assert text == service.action_summary(card)
     assert len(agent.card_texts) == 1
+
+
+def test_빈_칸_되물음_글이_드릴게요로_끝나면_이유를_붙여_다시_쓴_글을_저장해야_한다(client, java):
+    # 2026-12-01 자율성 ③ ⑪ : "말씀해 주시면 채워 드릴게요."로 끝난 글은 값을 묻지 않음
+    raw = {key: value for key, value in WEIGHT_RAW.items() if key != "rcd_nvl"}
+    agent = StepAgent(
+        lambda draft: draft + "\n말씀해 주시면 채워 드릴게요.",
+        lambda draft: draft,
+        raw=raw,
+    )
+
+    done, saved = _turn(client, java, agent, "초코 오늘 8시 반 체중")
+
+    assert done["action"]["missing"]
+    [(draft, _, _), _] = agent.card_texts
+    assert saved == draft
+    first, second = agent.card_notes
+    assert first == CARD_ASK_MISSING_NOTE
+    assert second.startswith(CARD_ASK_MISSING_NOTE + "\n")
+    assert "대신 하겠다는 말로 끝냈다" in second
+
+
+def test_빈_칸_없는_확인_카드_글의_할게요_끝은_다시_쓰지_않는다():
+    # 빈 칸 검사는 빈 칸 카드만 : 바로 실행 글 끝 "등록할게요."는 그대로
+    assert service._CARD_PROMISE_END.search("등록할게요.")
+    assert service._card_text_problem("초안", "초안 등록할게요.", [], True) is None

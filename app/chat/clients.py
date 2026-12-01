@@ -329,7 +329,9 @@ CARD_ASK_MISSING_NOTE = (
     "빈 칸이 있는 확인 카드 글이다: 아직 저장 전이고 빈 칸이 있어 저장할 수 없다. "
     "초안의 빈 칸 이름을 그대로 쓰고 그 값을 말로 알려 달라고 묻는다. "
     "'이대로 등록할까요?'·'맞으면 말해 주세요'처럼 확인을 묻지 않는다. "
-    "'…할게요'처럼 이미 하겠다고 말하지 않는다."
+    "'…할게요'처럼 이미 하겠다고 말하지 않는다. "
+    # 2026-12-01 자율성 ③ ⑪ : 글 끝 "채워 드릴게요"
+    "'채워 드릴게요'·'넣어 드릴게요'처럼 대신 하겠다는 말로 끝내지 않고 값을 묻는 말로 끝낸다."
 )
 # 다시 쓰기 (2026-11-30 사람 "고정 문구는 없애자") : 앞 글이 틀린 이유를 붙여 한 번 더
 CARD_RETRY_NOTE = (
@@ -615,12 +617,25 @@ TOOL_RULES = (
     # 쓰기 실행 (2026-11-30 자율성 ②) : 바로 실행·이어 가기를 정규식 대신 LLM이 도구 인자로
     "- 쓰기 실행: 쓰기 도구를 부를 때 run_now·then_more를 늘 채운다. run_now는 회원이 그 "
     "기록·일정·항목을 해 달라고 명령하거나 부탁했으면 true다('기록해 줘'·'만들어 줘'·"
-    "'잡아 놔'·'넣어 줘'·'적어 둬'·'해 둘래?'·'해 줄 수 있어?'·'…4kg 기록'). "
+    "'잡아 놔'·'넣어 줘'·'적어 둬'·'해 둘래?'·'해 줄 수 있어?'·'…4kg 기록'·"
+    "'지워 줘'·'삭제해 줘'·'없애 줘'). "
     "'만들어 줘'는 확인할 카드를 만들라는 말이 아니라 그 일을 하라는 명령이다. "
+    # 2026-12-01 자율성 ③ : 삭제도 첫 턴 명령이면 바로 실행(사람 결정 "바로 삭제")
+    "기록을 읽은 뒤 고른 대상('맨 위 거'·'제일 오래된 거')을 지우라는 말도 명령이라 "
+    "run_now는 true다. "
     "할지 묻거나 제안·허락을 구하는 말('잡아 둘까?'·'기록해도 돼?')이나 "
     "값만 말한 것('코코 체중 4.2kg')만 false다. "
     "이 쓰기 뒤 같은 메시지에 남은 일(조회·비교·다른 쓰기)이 있으면 then_more는 true, "
     "이 쓰기로 메시지의 일이 끝나면 false다.\n"
+    # 2026-12-01 자율성 ③ : 카드 없이 "지우겠습니다"·"진행했습니다"로 글만 씀(8회 중 2회)
+    "- 해 달라는 쓰기(기록·등록·수정·삭제)가 남았으면 '지우겠습니다'·'확인 내용을 띄울게요'·"
+    "'진행했습니다'처럼 글로 약속하거나 한 척하지 말고 그 쓰기 도구를 부른다. "
+    "쓰기 도구를 부르지 않았으면 했다거나 하겠다고 쓰지 않는다. "
+    "읽기 결과를 받은 뒤 같은 메시지의 쓰기('맨 위 거 지워 줘' 등)가 남았으면 결과를 짧게 말한 뒤 "
+    "글로 끝내지 말고 그 응답 안에서 바로 그 쓰기 도구를 부른다.\n"
+    # 2026-12-01 자율성 ③ : 실행·취소를 되풀이한 방에서 취소 말에 drop_card 대신 글 답
+    "- 확인을 기다리는 카드가 있는 턴의 취소 말('아니'·'취소')은 앞에서 몇 번 취소했어도 "
+    "글로 답하지 않고 drop_card를 부른다.\n"
     # 반려동물마다 다른 값 (2026-12-01) : 한 번 부르면 서버가 같은 값을 이름마다 복사함
     "- 같은 쓰기를 여러 반려동물에 할 때 값이 아이마다 다르면('누리 4.5, 코코 5.6') 아이마다 "
     "같은 쓰기 도구를 따로 부르고 pet_name에는 그 아이 이름 하나만 넣는다. 값이 모두 같으면 "
@@ -645,6 +660,10 @@ TOOL_RULES = (
     "- 쓰기 요청(기록·등록·수정)은 어느 반려동물인지 모르거나 같은 이름의 아이가 여럿이어도 "
     "글로 되묻지 않고 쓰기 도구를 부른다. 반려동물은 서버가 정하고, 못 정하면 서버가 카드에서 "
     "고르게 한다. 이전 AI 메시지의 '…가 둘이에요' 같은 되물음을 따라 쓰지 않는다.\n"
+    # 2026-12-01 자율성 ③ 검증 1회차 : "코코 일정 잡아 줘"를 글로 되묻고 "카드를 띄울게요"로 끝냄
+    "- 쓰기 요청에 날짜·시간·병원명 같은 값이 빠져 있어도 글로 되묻거나 '카드를 만들어 "
+    "드릴게요'라고 하지 않고, 아는 값만 채워 그 쓰기 도구를 부른다. 빈 칸은 서버가 카드에 "
+    "보이고 회원에게 묻는다.\n"
     # 2026-11-20 검증 관찰 : 앞서 띄운 확인 카드를 "실제 카드는 뜨지 않았어요"라고 부정
     "- 이전 AI 메시지 중 '<반려동물> <할 일> — <값> · …' 카드 요약 줄이 든 글과 "
     "'등록할게요·수정할게요·삭제할게요·진행할게요'·"
@@ -724,6 +743,21 @@ def _code_calls(final: Message) -> list:
 
 def _direct_uses(final: Message) -> list:
     return [b for b in final.content if b.type == "tool_use" and not _is_code_call(b)]
+
+
+def _write_calls(final: Message) -> tuple[tools.ToolCall, ...]:
+    # 응답의 쓰기(카드) 도구 호출 : 읽기·이동·사용법·카드 확인 도구는 뺌
+    return tuple(
+        call for call in _parsed(_direct_uses(final)) if tools.card_entry(call.name) is not None
+    )
+
+
+def _writes_after(follow: "FollowRead") -> "Callable[[Message], Awaitable[None]]":
+    # 글 뒤 쓰기 도구 : 결과 글은 이미 흘렸으므로 follow로 카드만 만들고 글은 더 쓰지 않음
+    async def run(final: Message) -> None:
+        await follow_all(follow, _write_calls(final))
+
+    return run
 
 
 def _parsed(uses: list) -> tuple[tools.ToolCall, ...]:
@@ -953,9 +987,12 @@ class AnthropicToolAgent:
         started: float,
         task: str,
         more: "Callable[[Message], AsyncIterator[str]] | None" = None,
+        after: "Callable[[Message], Awaitable[None]] | None" = None,
     ) -> AsyncIterator[str]:
+        # after : 글 뒤 쓰기 도구 호출을 실행(카드만 붙임, 2026-12-01 자율성 ③)
         length = 0
         pending: Message | None = None
+        writes: Message | None = None
         try:
             async for event in events:
                 if isinstance(event, Message):
@@ -968,8 +1005,13 @@ class AnthropicToolAgent:
                         turnlog.tag(turnlog.TEXT_THEN_CODE)
                         logger.info("LLM %s: 글 뒤 코드 실행 이어 감", task)
                         pending = event
+                    elif after is not None and _write_calls(event):
+                        # 자율성 ③ (2026-12-01) : 읽기 결과 뒤 "지우겠습니다" 글 + 삭제 도구
+                        # 호출에서 도구를 버리면 약속 글만 남음 -> 쓰기 도구는 카드로 붙임
+                        logger.info("LLM %s: 글 뒤 쓰기 도구 실행", task)
+                        writes = event
                     elif any(block.type == "tool_use" for block in event.content):
-                        # 글 뒤 도구 : 1단계는 글만 사용, 평가에서 건수 확인
+                        # 글 뒤 읽기·이동 도구 : 글만 사용, 평가에서 건수 확인
                         logger.warning("LLM %s: 글 뒤 도구 호출 무시", task)
                     self._log(event, task, started, length)
                 elif event.type == "content_block_delta" and event.delta.type == "text_delta":
@@ -985,6 +1027,8 @@ class AnthropicToolAgent:
         if pending is not None and more is not None:
             async for text in more(pending):
                 yield text
+        if writes is not None and after is not None:
+            await after(writes)
 
     async def answer(
         self,
@@ -1029,7 +1073,10 @@ class AnthropicToolAgent:
                         final = event
                     elif event.type == "content_block_start" and event.content_block.type == "text":
                         more = self._more(current, container, code, max_tokens, today)
-                        async for text in self._texts(events, started, "도구 결과 답변", more):
+                        after = _writes_after(follow)
+                        async for text in self._texts(
+                            events, started, "도구 결과 답변", more, after
+                        ):
                             yield text
                         return
             except (anthropic.APIError, httpx2.HTTPError) as error:
