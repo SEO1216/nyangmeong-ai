@@ -54,6 +54,8 @@ TEXT_TAGS: dict[str, tuple[str, ...]] = {
         "ACTION_ASK_MISSING_UNNAMED_NO",
         "ACTION_ASK_MISSING_NO",
         "ACTION_ASK_MISSING_REST_NO",
+        "ACTION_ASK_MISSING_REST_WHO",
+        "ACTION_ASK_MISSING_UNNAMED_WHO",
     ),
     "same_pet": ("ACTION_ASK_SAME_PET", "ACTION_ASK_SAME_PET_CHIP"),
     # 프로그래밍식 도구 호출 : 코드에 주는 tool_result 글이라 그 자리에서 태그(tag)
@@ -102,6 +104,7 @@ QUIET = frozenset(
         "ACTION_CHAINED",
         "ACTION_ASK_LINE",
         "ACTION_ASK_SAME_PET_NO",
+        "ACTION_ASK_SAME_PET_WHO",
         "ACTION_VERB_ADD",
         "ACTION_VERB_UPDATE",
         "ACTION_VERB_MIXED",

@@ -262,6 +262,10 @@ ACTION_ASK_MISSING_NO = "아직 {no}번의 {names} 비어 있어요. 말로 알�
 # 카드 여럿에서 같은 이름 반려동물이라 못 정함 : 카드 하나일 때 문구에 번호, 남은 빈 칸은 이어서
 ACTION_ASK_SAME_PET_NO = "{no}번: {line}"
 ACTION_ASK_MISSING_REST_NO = "아직 {no}번의 {names} 비어 있어요."
+# 번호 요약 줄이 없는 글(앞 카드 되살린 턴) : 번호 대신 카드 이름 (2026-12-01)
+ACTION_ASK_SAME_PET_WHO = "{who}: {line}"
+ACTION_ASK_MISSING_REST_WHO = "아직 {who}의 {names} 비어 있어요."
+ACTION_ASK_MISSING_UNNAMED_WHO = "아래 {who} 내용에 빈 칸이 있어요. 말로 알려 주세요."
 # 수정 도구(경로 번호 칸) : 번호를 이 턴 READ 결과에서 못 정하면 카드 없이 (SCR-AIM-012 2단계 ②)
 ACTION_TARGET_MISSING = (
     "바꿀 대상을 이 턴 읽기 결과에서 찾지 못해 카드를 띄우지 않음. "
@@ -4239,15 +4243,20 @@ def _missing_lines(cards: list[ActionCard], numbered: bool = True) -> list[str]:
         same = _same_pet_line(item)
         if same is None:
             if not names:
-                lines.append(ACTION_ASK_MISSING_UNNAMED_NO.format(no=no))
+                lines.append(_unnamed_line(no, whos[no - 1], numbered))
                 continue
             groups.setdefault(tuple(names), []).append(whos[no - 1])
             continue
         # 같은 이름이라 못 정함 : 카드 하나일 때처럼 어느 아이인지 먼저 (2026-11-23)
-        lines.append(ACTION_ASK_SAME_PET_NO.format(no=no, line=same))
+        # 번호 요약 줄이 없는 글(앞 카드 되살린 턴)은 번호 대신 카드 이름, 그것도 없으면 붙이지 않음
+        who = whos[no - 1]
+        if numbered:
+            lines.append(ACTION_ASK_SAME_PET_NO.format(no=no, line=same))
+        else:
+            lines.append(ACTION_ASK_SAME_PET_WHO.format(who=who, line=same) if who else same)
         rest = [name for name in names if name != PET_LABEL]
         if rest:
-            lines.append(ACTION_ASK_MISSING_REST_NO.format(no=no, names=_names_subject(rest)))
+            lines.append(_rest_line(no, who, numbered, rest))
     # "탄이, 까미의 체중" : 빈 칸 이름이 같은 카드는 한 덩이로
     parts = [
         f"{', '.join(dict.fromkeys(who for who in owners if who))}의 {', '.join(names)}"
@@ -4258,6 +4267,25 @@ def _missing_lines(cards: list[ActionCard], numbered: bool = True) -> list[str]:
     if parts:
         lines.append(ACTION_ASK_MISSING.format(names=_names_subject(parts)))
     return lines
+
+
+def _unnamed_line(no: int, who: str, numbered: bool) -> str:
+    # 표시 이름 없는 빈 칸 : 번호 요약 줄이 있으면 번호, 없으면 카드 이름(없으면 번호 없는 글)
+    if numbered:
+        return ACTION_ASK_MISSING_UNNAMED_NO.format(no=no)
+    if who:
+        return ACTION_ASK_MISSING_UNNAMED_WHO.format(who=who)
+    return ACTION_ASK_MISSING_UNNAMED
+
+
+def _rest_line(no: int, who: str, numbered: bool, rest: list[str]) -> str:
+    # 같은 이름 반려동물 줄 뒤 남은 빈 칸 : 번호 요약 줄이 없으면 번호 대신 카드 이름
+    names = _names_subject(rest)
+    if numbered:
+        return ACTION_ASK_MISSING_REST_NO.format(no=no, names=names)
+    if who:
+        return ACTION_ASK_MISSING_REST_WHO.format(who=who, names=names)
+    return ACTION_ASK_MISSING_REST.format(names=names)
 
 
 def _missing_whos(cards: list[ActionCard], numbered: bool) -> list[str]:
@@ -4691,6 +4719,8 @@ def _card_text_problem(
             word = "".join(core.split())
             if word in plain_draft and word not in flat:
                 return f"빈 칸 이름 '{core}'을 빠뜨렸다(이 이름을 글자 그대로 넣는다)"
+    if _below_list(text) and not _below_list(draft):
+        return "번호 목록 뒤 문장에 '아래'라는 위치 말을 썼다(위치 말 없이 쓴다)"
     if _missing_lines(cards) and _CARD_PROMISE_END.search(flat):
         return "빈 칸 값을 묻지 않고 '…드릴게요'처럼 대신 하겠다는 말로 끝냈다"
     if cards and _CARD_PROMISE.search(flat) and not _CARD_PROMISE.search(plain_draft):
@@ -4701,6 +4731,17 @@ def _card_text_problem(
             if len(words.findall(flat)) > max(len(words.findall(plain_draft)), 1):
                 return "비어 있다는 말이나 값을 알려 달라는 말을 두 번 넘게 썼다(끝에 한 번만)"
     return None
+
+
+# 글 안 번호 목록 줄("1. 탄이 …")
+_LIST_LINE = re.compile(r"^\s*\d+\.\s")
+
+
+def _below_list(text: str) -> bool:
+    # 번호 목록 뒤 문장에 "아래"(2026-12-01 방 2057 등 : 목록 아래에서 "아래 내용")
+    lines = text.splitlines()
+    last = max((i for i, line in enumerate(lines) if _LIST_LINE.match(line)), default=None)
+    return last is not None and any("아래" in line for line in lines[last + 1 :])
 
 
 # 카드 번호("1번") : 번호 요약 줄을 남겨야 하는 글
