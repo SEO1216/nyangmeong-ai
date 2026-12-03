@@ -38,8 +38,17 @@ _WEAR_SLOT = {
     "the ears are completely hidden under it - no ear sticks out",
     "MYPC0002": "{hint} on its face in all four figures, over the eyes and resting on the "
     "muzzle, the eyes stay visible; in the side view only the near lens shows",
-    "MYPC0004": "ONE {hint} on its torso in all four figures, wrapping the body while the "
-    "head, the paws and the tail stay uncovered",
+    "MYPC0004": "ONE {hint} on its torso in all four figures, wrapping the body while the paws "
+    "and the tail stay uncovered; if the item has a hood, the hood is worn UP on the "
+    "head like a hat in all four figures - never folded down at the neck, the chest "
+    "or the back - with both ears sticking out through it and fully visible, and the "
+    "face stays uncovered; if the item has no hood, the head stays uncovered",
+    # 의상 : 합성에서 의상 레이어가 귀를 지울 수 없어 후드도 귀를 내놓음
+    # 가방 : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게
+    "MYPC0005": "ONE {hint} in all four figures; if it is a backpack, it must clearly show as "
+    "worn in the front views: two thick shoulder straps, at least two pixels wide, "
+    "run down the chest with a strap and buckle joining them across the chest, and "
+    "both sides of the bag stick out past the body outline on the left and the right",
 }
 # 그림 참고 굽기 (설계 9절) : 생김새는 마지막 그림이 전하고 부위 문장은 착용 방식만 지시
 _REF_HEAD = (
@@ -50,21 +59,24 @@ _REF_HEAD = (
 _REF_HINT = (
     "item exactly like the one shown in the LAST image (same colors, pattern, material and shape)"
 )
-# 가방·목 문장은 그림 참고에만 : 굽기 지시 아이템은 지시 안에 착용 방식이 있어 겹침
+# 목 문장은 그림 참고에만 : 굽기 지시 아이템은 지시 안에 착용 방식이 있어 겹침. 가방은 그림 참고면 백팩으로
 _REF_WEAR_SLOT = _WEAR_SLOT | {
     "MYPC0003": "ONE {hint} around its neck in all four figures: a snug band circling the "
     "neck just under the chin, at the same place and the same width in every figure; in the "
     "front views its front part (buckle, tag or charm) shows centered under the chin, in the "
     "side views it is seen from the side as a band across the neck; it sits on the neck only "
     "and never covers the face, the ears or the chest",
-    "MYPC0005": "ONE {hint} worn as a backpack in all four figures: two thin shoulder straps "
-    "go over the shoulders and the bag lies face-down flat against the back, its underside "
-    "pressed to the back and its top surface facing away from the body, at the same place "
-    "and the same size in every figure; in the side views the bag is drawn in PROFILE, seen "
-    "from its own side as a low dome hugging the line of the back - the viewer must NOT see "
-    "the bag's top surface as a full round shape; in the front views the straps show on the "
-    "chest and the bag only peeks out from behind the body; the bag stays below the head and "
-    "never touches the head or the ears",
+    "MYPC0005": "ONE {hint} worn as a backpack in all four figures: two shoulder straps go over "
+    "the shoulders and the bag lies face-down flat against the back, its underside "
+    "pressed to the back and its top surface facing away from the body, at the same "
+    "place and the same size in every figure; in the side views the bag is drawn in "
+    "PROFILE, seen from its own side as a low dome hugging the line of the back - "
+    "the viewer must NOT see the bag's top surface as a full round shape; in the "
+    "front views the bag must clearly show as worn: the two shoulder straps are "
+    "thick, at least two pixels wide, and run down the chest with a strap and buckle "
+    "joining them across the chest, and both sides of the bag stick out past the "
+    "body outline on the left and the right; the bag stays below the head and never "
+    "touches the head or the ears",
 }
 _SPECIES: dict[PetSeCd, str] = {"PETC0001": "dog", "PETC0002": "cat"}
 
