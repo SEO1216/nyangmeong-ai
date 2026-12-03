@@ -44,17 +44,29 @@ _WEAR_SLOT = {
     "or the back - with both ears sticking out through it and fully visible, and the "
     "face stays uncovered; if the item has no hood, the head stays uncovered",
     # 의상 : 합성에서 의상 레이어가 귀를 지울 수 없어 후드도 귀를 내놓음
-    # 가방 : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게, 사람처럼 어깨에 메지 않고 앞발에 거는 강아지 백팩
+    # 가방 : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게, 사람처럼 어깨에 메지 않고 양끝이 가방에 붙은 끈이 앞다리 앞으로 내려와 뒤로 올라가는 강아지 백팩
     "MYPC0005": "ONE {hint} in all four figures; if it is a backpack, it is worn the way a dog "
-    "wears one and never like a person: the bag is big enough to see clearly, about "
-    "as wide as the body, and sits ON TOP of the back, and the harness straps go "
-    "around the chest and loop around the tops of BOTH FRONT LEGS right under the "
-    "chest - no straps over the shoulders; in the side views only the bag's narrow "
-    "side shows as a low hump on top of the back - never its front face, flap or "
-    "pocket; in the front views a thick chest strap with a buckle crosses the chest, "
-    "thick loops wrap the tops of both front legs right under the chest - never at "
-    "the paws or the ankles - and the bag's two ends peek out a little past the body "
-    "outline on the left and the right",
+    "wears one and never like a person: the bag sits ON TOP of the back, covering "
+    "only the back from behind the shoulders to just before the hips - never the "
+    "tail - as wide as the body; it is held only by two straps, one on each side - "
+    "no chest strap, no buckle, no belly strap and no straps over the shoulders like "
+    "a person's backpack; each strap is ONE continuous band with BOTH ends attached "
+    "to the bag and nothing else on the leg; in the side views only the bag's narrow "
+    "side shows as a rounded hump on top of the back - never its front face, flap or "
+    "pocket; in the side views BOTH parts of the near strap are visible, drawn ON "
+    "TOP of the fur: a FRONT part that leaves the front end of the bag and runs down "
+    "along the FRONT edge of the near front leg (the chest side) to the elbow, and a "
+    "BACK part that runs from the elbow back up along the BACK edge of the same leg "
+    "(the belly side) to attach to the middle of the bag; the two parts meet under "
+    "the elbow so the strap frames the front leg like an upside-down U, and no "
+    "separate ring or small loop sits on the leg; in the front views each strap "
+    "starts at the bag's end just outside the shoulder and runs DIAGONALLY DOWN and "
+    "INWARD, drawn ON TOP of the chest fur, all the way down to the front of the "
+    "front leg just above the paw, without stopping halfway and without a closed end "
+    "- it disappears between the front legs; the two straps form a V on the chest "
+    "without touching each other, and they never run along the outer outline of the "
+    "body, and the bag's two ends peek out a little past the body outline on the "
+    "left and the right",
 }
 # 그림 참고 굽기 (설계 9절) : 생김새는 마지막 그림이 전하고 부위 문장은 착용 방식만 지시
 _REF_HEAD = (
@@ -73,18 +85,29 @@ _REF_WEAR_SLOT = _WEAR_SLOT | {
     "side views it is seen from the side as a band across the neck; it sits on the neck only "
     "and never covers the face, the ears or the chest",
     "MYPC0005": "ONE {hint} worn as a dog backpack in all four figures, the way a dog wears one "
-    "and never like a person: the bag sits ON TOP of the back between the shoulders "
-    "and the hips, and the harness straps go around the chest and loop around the "
-    "tops of BOTH FRONT LEGS right under the chest - no straps over the shoulders "
-    "like a person's backpack; the bag is big enough to see clearly, about as wide "
-    "as the body, at the same place and the same size in every figure; in the side "
-    "views the bag is seen from its own narrow side as a low rounded hump on top of "
-    "the back, so only its side panel shows - never its front face, flap, pocket or "
-    "zipper; in the front views the bag must clearly show as worn: a thick chest "
-    "strap with a buckle crosses the chest, thick loops wrap the tops of both front "
-    "legs right under the chest - never at the paws or the ankles - and the bag's "
-    "two ends peek out a little past the body outline on the left and the right; the "
-    "bag stays below the head and never touches the head or the ears",
+    "and never like a person: the bag sits ON TOP of the back, covering only the "
+    "back from behind the shoulders to just before the hips - never the tail - as "
+    "wide as the body, at the same place and the same size in every figure; it is "
+    "held only by two straps, one on each side - no chest strap, no buckle, no belly "
+    "strap and no straps over the shoulders like a person's backpack; each strap is "
+    "ONE continuous band with BOTH ends attached to the bag and nothing else on the "
+    "leg; in the side views the bag is seen from its own narrow side as a rounded "
+    "hump on top of the back, so only its side panel shows - never its front face, "
+    "flap, pocket or zipper; in the side views BOTH parts of the near strap are "
+    "visible, drawn ON TOP of the fur: a FRONT part that leaves the front end of the "
+    "bag and runs down along the FRONT edge of the near front leg (the chest side) "
+    "to the elbow, and a BACK part that runs from the elbow back up along the BACK "
+    "edge of the same leg (the belly side) to attach to the middle of the bag; the "
+    "two parts meet under the elbow so the strap frames the front leg like an "
+    "upside-down U, and no separate ring or small loop sits on the leg; in the front "
+    "views each strap starts at the bag's end just outside the shoulder and runs "
+    "DIAGONALLY DOWN and INWARD, drawn ON TOP of the chest fur, all the way down to "
+    "the front of the front leg just above the paw, without stopping halfway and "
+    "without a closed end - it disappears between the front legs; the two straps "
+    "form a V on the chest without touching each other, and they never run along the "
+    "outer outline of the body, and the bag's two ends peek out a little past the "
+    "body outline on the left and the right; the bag stays below the head and never "
+    "touches the head or the ears",
 }
 _SPECIES: dict[PetSeCd, str] = {"PETC0001": "dog", "PETC0002": "cat"}
 
