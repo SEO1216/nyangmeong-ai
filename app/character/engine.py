@@ -38,9 +38,52 @@ _WEAR_SLOT = {
     "the ears are completely hidden under it - no ear sticks out",
     "MYPC0002": "{hint} on its face in all four figures, over the eyes and resting on the "
     "muzzle, the eyes stay visible; in the side view only the near lens shows",
-    "MYPC0004": "ONE {hint} on its torso in all four figures, wrapping the body while the "
-    "head, the paws and the tail stay uncovered",
+    "MYPC0004": "ONE {hint} on its torso in all four figures, wrapping the body while the paws "
+    "and the tail stay uncovered; if the item has a hood, the hood is worn UP on the "
+    "head like a hat in all four figures - never folded down at the neck, the chest "
+    "or the back - with both ears sticking out through it and fully visible, and the "
+    "face stays uncovered; if the item has no hood, the head stays uncovered",
+    # 의상 : 합성에서 의상 레이어가 귀를 지울 수 없어 후드도 귀를 내놓음
+    # 가방(지시에 backpack이 있을 때) : 정면 컷만 합성하므로 정면에서 끈·가방이 보이게
+    # 사람처럼 어깨에 메지 않는 강아지 백팩
+    "MYPC0005": "ONE {hint} in all four figures, worn the way a dog wears a backpack and never "
+    "like a person: the bag sits ON TOP of the back, covering only the back from "
+    "behind the shoulders to just before the hips - never the tail - as wide as the "
+    "body; it is held only by two straps, one on each side - no chest strap, no "
+    "buckle, no belly strap and no straps over the shoulders like a person's "
+    "backpack; each strap is ONE continuous band with BOTH ends attached to the bag "
+    "and nothing else on the leg; in the side views only the bag's narrow side shows "
+    "as a rounded hump on top of the back - never its front face, flap or pocket; in "
+    "the side views BOTH parts of the near strap are visible, drawn ON TOP of the "
+    "fur: a FRONT part that leaves the front end of the bag and runs down along the "
+    "FRONT edge of the near front leg (the chest side) to the elbow, and a BACK part "
+    "that runs from the elbow back up along the BACK edge of the same leg (the belly "
+    "side) to attach to the middle of the bag; the two parts meet under the elbow so "
+    "the strap frames the front leg like an upside-down U, and no separate ring or "
+    "small loop sits on the leg; in the front views each strap starts at the bag's "
+    "end just outside the shoulder and runs DIAGONALLY DOWN and INWARD, drawn ON TOP "
+    "of the chest fur, all the way down to the front of the front leg just above the "
+    "paw, without stopping halfway and without a closed end - it disappears between "
+    "the front legs; the two straps form a V on the chest without touching each "
+    "other, and they never run along the outer outline of the body, and the bag's "
+    "two ends peek out a little past the body outline on the left and the right",
 }
+# 가방 지시에 backpack이 없으면 크로스백 : 백팩 문장과 섞으면 끈 두 개에 가방을 단 모양
+_WEAR_SLOT_CROSSBODY = (
+    "ONE {hint} in all four figures, worn across the body, always on the SAME side: "
+    "in the front views the bag hangs on the RIGHT side of the picture, at the front "
+    "of the body, low beside the chest, big enough to see clearly; its ONE strap is "
+    "attached to the bag at its two OPPOSITE top corners, with the whole width of "
+    "the bag between the two attachment points; from the bag's LEFT top corner the "
+    "strap runs up diagonally across the chest to the shoulder on the LEFT side of "
+    "the picture, and from the bag's RIGHT top corner a short piece of the strap "
+    "rises straight out of the bag, up along the right side of the body, and goes "
+    "over the back out of sight; both pieces are visible in the front views and each "
+    "one grows directly out of its own corner of the bag - the two pieces never "
+    "meet, touch or join each other above the bag, and they never form a V like a "
+    "backpack's two straps; in the side views the bag hangs at the side of the body; "
+    "it never sits on the back"
+)
 # 그림 참고 굽기 (설계 9절) : 생김새는 마지막 그림이 전하고 부위 문장은 착용 방식만 지시
 _REF_HEAD = (
     "Two images are given. The FIRST image is the character sheet to edit. The LAST image "
@@ -50,21 +93,38 @@ _REF_HEAD = (
 _REF_HINT = (
     "item exactly like the one shown in the LAST image (same colors, pattern, material and shape)"
 )
-# 가방·목 문장은 그림 참고에만 : 굽기 지시 아이템은 지시 안에 착용 방식이 있어 겹침
+# 목 문장은 그림 참고에만 : 굽기 지시 아이템은 지시 안에 착용 방식이 있어 겹침
+# 가방은 그림 참고면 늘 백팩
 _REF_WEAR_SLOT = _WEAR_SLOT | {
     "MYPC0003": "ONE {hint} around its neck in all four figures: a snug band circling the "
     "neck just under the chin, at the same place and the same width in every figure; in the "
     "front views its front part (buckle, tag or charm) shows centered under the chin, in the "
     "side views it is seen from the side as a band across the neck; it sits on the neck only "
     "and never covers the face, the ears or the chest",
-    "MYPC0005": "ONE {hint} worn as a backpack in all four figures: two thin shoulder straps "
-    "go over the shoulders and the bag lies face-down flat against the back, its underside "
-    "pressed to the back and its top surface facing away from the body, at the same place "
-    "and the same size in every figure; in the side views the bag is drawn in PROFILE, seen "
-    "from its own side as a low dome hugging the line of the back - the viewer must NOT see "
-    "the bag's top surface as a full round shape; in the front views the straps show on the "
-    "chest and the bag only peeks out from behind the body; the bag stays below the head and "
-    "never touches the head or the ears",
+    "MYPC0005": "ONE {hint} worn as a dog backpack in all four figures, the way a dog wears one "
+    "and never like a person: the bag sits ON TOP of the back, covering only the "
+    "back from behind the shoulders to just before the hips - never the tail - as "
+    "wide as the body, at the same place and the same size in every figure; it is "
+    "held only by two straps, one on each side - no chest strap, no buckle, no belly "
+    "strap and no straps over the shoulders like a person's backpack; each strap is "
+    "ONE continuous band with BOTH ends attached to the bag and nothing else on the "
+    "leg; in the side views the bag is seen from its own narrow side as a rounded "
+    "hump on top of the back, so only its side panel shows - never its front face, "
+    "flap, pocket or zipper; in the side views BOTH parts of the near strap are "
+    "visible, drawn ON TOP of the fur: a FRONT part that leaves the front end of the "
+    "bag and runs down along the FRONT edge of the near front leg (the chest side) "
+    "to the elbow, and a BACK part that runs from the elbow back up along the BACK "
+    "edge of the same leg (the belly side) to attach to the middle of the bag; the "
+    "two parts meet under the elbow so the strap frames the front leg like an "
+    "upside-down U, and no separate ring or small loop sits on the leg; in the front "
+    "views each strap starts at the bag's end just outside the shoulder and runs "
+    "DIAGONALLY DOWN and INWARD, drawn ON TOP of the chest fur, all the way down to "
+    "the front of the front leg just above the paw, without stopping halfway and "
+    "without a closed end - it disappears between the front legs; the two straps "
+    "form a V on the chest without touching each other, and they never run along the "
+    "outer outline of the body, and the bag's two ends peek out a little past the "
+    "body outline on the left and the right; the bag stays below the head and never "
+    "touches the head or the ears",
 }
 _SPECIES: dict[PetSeCd, str] = {"PETC0001": "dog", "PETC0002": "cat"}
 
@@ -368,6 +428,12 @@ def stand_front_cut(sheet_png: bytes) -> Cut:
     return Cut(_crop(rgb, blob), int(xs.min()), int(ys.min()))
 
 
+def _wear_slot(regn_cd: str, hint: str) -> str:
+    if regn_cd == "MYPC0005" and "backpack" not in hint.lower():
+        return _WEAR_SLOT_CROSSBODY
+    return _WEAR_SLOT.get(regn_cd, "{hint}")
+
+
 def build_wear_prompt(species: str, item: BakeItem, by_image: bool = False) -> str:
     template = _WEAR_PROMPT.read_text(encoding="utf-8")
     if by_image:
@@ -376,7 +442,7 @@ def build_wear_prompt(species: str, item: BakeItem, by_image: bool = False) -> s
         return f"{_REF_HEAD}\n{body.replace('The image', 'The FIRST image', 1)}"
     # 지시 문장의 dog : 강아지 기준으로 쓴 아이템의 종 치환
     hint = (item.bake_hint or "").replace("dog", species)
-    wear = _WEAR_SLOT.get(item.regn_cd, "{hint}").format(hint=hint)
+    wear = _wear_slot(item.regn_cd, hint).format(hint=hint)
     return template.format(species=species, wear=wear)
 
 
