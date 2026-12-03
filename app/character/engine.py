@@ -44,11 +44,15 @@ _WEAR_SLOT = {
     "or the back - with both ears sticking out through it and fully visible, and the "
     "face stays uncovered; if the item has no hood, the head stays uncovered",
     # 의상 : 합성에서 의상 레이어가 귀를 지울 수 없어 후드도 귀를 내놓음
-    # 가방 : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게
-    "MYPC0005": "ONE {hint} in all four figures; if it is a backpack, it must clearly show as "
-    "worn in the front views: two thick shoulder straps, at least two pixels wide, "
-    "run down the chest with a strap and buckle joining them across the chest, and "
-    "both sides of the bag stick out past the body outline on the left and the right",
+    # 가방 : 백팩은 정면 컷만 합성하므로 정면에서 끈·가방이 보이게, 사람처럼 어깨에 메지 않고 앞발에 거는 강아지 백팩
+    "MYPC0005": "ONE {hint} in all four figures; if it is a backpack, it is worn the way a dog "
+    "wears one and never like a person: the bag sits ON TOP of the back and the "
+    "harness straps go around the chest and loop around BOTH FRONT LEGS - no straps "
+    "over the shoulders; in the side views only the bag's narrow side shows as a low "
+    "hump on top of the back - never its front face, flap or pocket; in the front "
+    "views a thick chest strap with a buckle crosses the chest, thick loops wrap the "
+    "tops of both front legs, and the bag's two ends peek out a little past the body "
+    "outline on the left and the right",
 }
 # 그림 참고 굽기 (설계 9절) : 생김새는 마지막 그림이 전하고 부위 문장은 착용 방식만 지시
 _REF_HEAD = (
@@ -66,17 +70,17 @@ _REF_WEAR_SLOT = _WEAR_SLOT | {
     "front views its front part (buckle, tag or charm) shows centered under the chin, in the "
     "side views it is seen from the side as a band across the neck; it sits on the neck only "
     "and never covers the face, the ears or the chest",
-    "MYPC0005": "ONE {hint} worn as a backpack in all four figures: two shoulder straps go over "
-    "the shoulders and the bag lies face-down flat against the back, its underside "
-    "pressed to the back and its top surface facing away from the body, at the same "
-    "place and the same size in every figure; in the side views the bag is drawn in "
-    "PROFILE, seen from its own side as a low dome hugging the line of the back - "
-    "the viewer must NOT see the bag's top surface as a full round shape; in the "
-    "front views the bag must clearly show as worn: the two shoulder straps are "
-    "thick, at least two pixels wide, and run down the chest with a strap and buckle "
-    "joining them across the chest, and both sides of the bag stick out past the "
-    "body outline on the left and the right; the bag stays below the head and never "
-    "touches the head or the ears",
+    "MYPC0005": "ONE {hint} worn as a dog backpack in all four figures, the way a dog wears one "
+    "and never like a person: the bag sits ON TOP of the back between the shoulders "
+    "and the hips, and the harness straps go around the chest and loop around BOTH "
+    "FRONT LEGS - no straps over the shoulders like a person's backpack; the bag is "
+    "at the same place and the same size in every figure; in the side views the bag "
+    "is seen from its own narrow side as a low rounded hump on top of the back, so "
+    "only its side panel shows - never its front face, flap, pocket or zipper; in "
+    "the front views the bag must clearly show as worn: a thick chest strap with a "
+    "buckle crosses the chest, thick loops wrap the tops of both front legs, and the "
+    "bag's two ends peek out a little past the body outline on the left and the "
+    "right; the bag stays below the head and never touches the head or the ears",
 }
 _SPECIES: dict[PetSeCd, str] = {"PETC0001": "dog", "PETC0002": "cat"}
 
