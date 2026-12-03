@@ -288,7 +288,7 @@ def test_bake_그림_참고_프롬프트는_머리말과_부위_문장을_쓴다
     assert prompt.startswith("Two images are given.")
     assert "The FIRST image is a 2x2 sheet" in prompt
     assert "item exactly like the one shown in the LAST image" in prompt
-    assert "worn as a backpack in all four figures" in prompt
+    assert "worn as a dog backpack in all four figures" in prompt
     assert "{" not in prompt
 
 
@@ -296,9 +296,27 @@ def test_bake_굽기_지시_아이템은_그림_한_장과_지금_프롬프트()
     edit = _bake_item(FakeOpenAI(_sheet()), BAG_BY_HINT, None)
     assert [name for name, _, _ in edit["image"]] == ["character.png"]
     template = (engine.PROMPTS / "chibi_wear.txt").read_text(encoding="utf-8")
-    assert edit["prompt"] == template.format(species="dog", wear="a small red dog backpack")
+    wear = engine._WEAR_SLOT["MYPC0005"].format(hint="a small red dog backpack")
+    assert edit["prompt"] == template.format(species="dog", wear=wear)
+    assert wear.startswith("ONE a small red dog backpack in all four figures, worn the way a dog")
     assert "LAST image" not in edit["prompt"]
-    assert "worn as a backpack" not in edit["prompt"]
+    assert "worn as a dog backpack" not in edit["prompt"]
+
+
+@pytest.mark.parametrize(
+    ("hint", "backpack"),
+    [
+        ("a small red dog backpack", True),
+        ("a navy BACKPACK", True),
+        ("a small brown crossbody bag", False),
+        ("a leather pouch", False),
+    ],
+)
+def test_build_wear_prompt_가방_지시는_backpack이면_백팩_아니면_크로스백(hint, backpack):
+    prompt = engine.build_wear_prompt("dog", engine.BakeItem(1, "MYPC0005", hint, False))
+    assert ("worn the way a dog wears a backpack" in prompt) is backpack
+    assert ("worn across the body" in prompt) is not backpack
+    assert "{" not in prompt
 
 
 @pytest.mark.parametrize(
@@ -308,7 +326,7 @@ def test_bake_굽기_지시_아이템은_그림_한_장과_지금_프롬프트()
         ("MYPC0002", "on its face in all four figures"),
         ("MYPC0003", "around its neck in all four figures: a snug band"),
         ("MYPC0004", "on its torso in all four figures"),
-        ("MYPC0005", "worn as a backpack in all four figures"),
+        ("MYPC0005", "worn as a dog backpack in all four figures"),
     ],
 )
 def test_build_wear_prompt_그림_참고는_부위마다_착용_문장이_있다(regn_cd, text):
