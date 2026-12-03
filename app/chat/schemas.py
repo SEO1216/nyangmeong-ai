@@ -90,6 +90,9 @@ class ActionDraft(_Camel):
     values: dict[str, Any] = Field(default_factory=dict, alias="input")
     # 삭제 카드의 대상 글(ActionCard.targetText 그대로, 2026-11-25)
     target_text: str | None = Field(default=None, max_length=200)
+    # 카드에 회원·React가 사진을 붙인 파일 칸(Java 칸 이름, 사진은 안 옴, 2026-12-03 frontend-67)
+    # None : 옛 프론트(칸 없음) -> 사진이 붙었는지 모름, [] : 붙인 사진 없음
+    files: list[str] | None = Field(default=None, max_length=10)
 
 
 class MessageSendRequest(_Camel):

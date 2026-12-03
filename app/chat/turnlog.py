@@ -81,6 +81,8 @@ QUIET = frozenset(
         "CARD_RETRY_NOTE",
         "CARD_ASK_NOTE",
         "CARD_RUN_NOTE",
+        # 사진이 붙은 카드의 바로 실행 글 지시 (2026-12-03 frontend-67 ②)
+        "CARD_RUN_PHOTO_NOTE",
         "CARD_ANALYSIS_NOTE",
         # 카드 없는 취소·확인 말 안내 초안과 그 지시 (2026-12-01)
         "NO_CARD_MESSAGE",

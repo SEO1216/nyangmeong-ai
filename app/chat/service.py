@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -229,10 +230,10 @@ ACTION_ASK_CONFIRM = "맞으면 '등록해 줘'라고 말해 주세요. 바꿀 �
 ACTION_EXECUTE_MESSAGE = "등록할게요."
 # 사진(file) 칸만 빈 카드의 확인 말 (2026-11-24 LJS 결정) : 버튼을 말하지 않고 사진은 카드에서
 # lesion-card(React가 분석한 사진을 붙임)와 대화로 만든 관찰 카드(회원이 올림)에 같이 맞는 글
-ACTION_EXECUTE_PHOTO_MESSAGE = "사진과 함께 등록할게요."
+ACTION_EXECUTE_PHOTO_MESSAGE = "사진을 올려 주시면 등록할게요."
 # 카드 턴 : 사진 칸이 빈 카드의 안내 줄(카드 여럿이면 번호)
-ACTION_ASK_PHOTO = "사진은 아래에서 올려 주세요."
-ACTION_ASK_PHOTO_NO = "{no}번 사진은 아래에서 올려 주세요."
+ACTION_ASK_PHOTO = "사진을 올려 주세요."
+ACTION_ASK_PHOTO_NO = "{no}번에 쓸 사진을 올려 주세요."
 # 카드 턴 : 회원이 말한 수가 Java 소수 자리보다 길어 반올림했을 때 (2026-11-25 SJM 피드백)
 ACTION_ROUNDED = "소수 {place} 자리까지라 {value}로 적을게요."
 DECIMAL_PLACES = {1: "첫째", 2: "둘째", 3: "셋째"}
@@ -706,7 +707,17 @@ def _card_note(draft: ActionDraft) -> str:
     entry = tools.card_entry(draft.tool)
     label = entry.label if entry is not None and entry.label else draft.tool
     head = f"{label}({draft.tool})"
+    if draft.files:
+        # 2026-12-03 검증: 사진이 붙은 것을 모르면 "수정해 줘"에 run_card를 안 고름(방 2214)
+        head += " — 회원이 사진을 붙임"
+    elif draft.files is not None and entry is not None and _has_file_param(entry):
+        # 추가-2 검증 1회차(방 2238): 사진이 없다고 보고 run_card 없이 글만 써서 카드를 잃음
+        head += " — 회원이 아직 사진을 붙이지 않음(확인 말이면 run_card, 서버가 사진을 받음)"
     return f"{head} — {draft.target_text}" if draft.target_text else head
+
+
+def _has_file_param(entry: catalog.CatalogEntry) -> bool:
+    return any(param.type == catalog.FILE for param in entry.params.values())
 
 
 async def _chain_cards(
@@ -2278,6 +2289,9 @@ async def _run_turn(
             if judged.stream is None:
                 # 도구 흐름의 SEARCH는 늘 답변 스트림을 줌 : 없으면 일시 오류
                 raise RuntimeError("SEARCH 판정에 답변 스트림 없음")
+            photo_cards = None
+            if not judged.cards and register is not None:
+                photo_cards = await _photo_waiting(turn, register)
             answer = await _search_answer(
                 turn,
                 repo,
@@ -2290,6 +2304,7 @@ async def _run_turn(
                 judged.follow_shortcuts,
                 trace,
                 agent_key,
+                photo_cards,
             )
             if answer is not None and titles is not None and _is_first_answer(turn):
                 await _retitle(repo, titles, turn, answer)
@@ -2343,6 +2358,7 @@ async def _run_turn(
                     cards,
                     True,
                     _left(turn_started),
+                    lines=_photo_kept(_execute_line(cards)),
                 )
                 saved = await _save(repo, turn.room_sn, run_text, True)
                 # 에이전트 ③ : 첫 고르기 1번 + 이어 고른 카드 수
@@ -2354,8 +2370,15 @@ async def _run_turn(
                 emit(("done", done))
                 return
             # 카드 요약을 글로 저장 : 모달 대신 채팅으로 확인, 다음 턴 맥락에도 남음 (2026-11-13)
+            # 사진 안내 줄의 뜻이 글에 남게(고정 글 아님, 12-03 추가-2) : 방 2212에서 LLM이 뺌
             ask_text = await card_message(
-                agent, context, action_ask_message(cards, text), cards, False, _left(turn_started)
+                agent,
+                context,
+                action_ask_message(cards, text),
+                cards,
+                False,
+                _left(turn_started),
+                lines=_photo_lines(cards),
             )
             saved = await _save(repo, turn.room_sn, ask_text, True, cards)
             emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
@@ -2397,8 +2420,10 @@ async def _search_answer(
     follow_shortcuts: list[Intent] | None = None,
     trace: "_Trace | None" = None,
     agent_key: str = "",
+    photo_cards: list[ActionCard] | None = None,
 ) -> str | None:
     # FN-AIM-002-02·07 : 완료면 고지 전 본문 반환(제목 요약용), 실패·미완료면 None
+    # photo_cards : 글만 답한 턴에도 남길, 사진을 기다리는 돌려받은 카드(실행 안 함, 12-03 추가-2)
     # trace·agent_key : 에이전트 ③, READ 뒤 카드를 바로 실행할 때 done.pending
     # follow_shortcuts : 결과 뒤 고른 이동·사용법 화면, 스트림이 끝난 뒤 첫 READ 화면보다 우선
     # stream : 도구 흐름이 이미 시작한 답변 스트림
@@ -2492,6 +2517,8 @@ async def _search_answer(
         emit(("delta", {"text": DISCLAIMER}))
         text += DISCLAIMER
     pending_cards = [action] if action is not None and not execute else []
+    if action is None and photo_cards:
+        pending_cards = photo_cards
     message = await _save(repo, turn.room_sn, text, complete, pending_cards)
     if follow_shortcuts:
         shortcut = follow_shortcuts[0]
@@ -2509,6 +2536,10 @@ async def _search_answer(
         if trace is not None:
             calls = trace.follow.calls if trace.follow is not None else trace.used + 1
             pending = _pending(turn, agent_key, trace, [action], calls, said)
+    if action is None and photo_cards:
+        # 사진을 기다리는 카드는 글만 답해도 그대로 둠(카드가 사라지면 "아래에서 올려" 글과 모순)
+        logger.info("글만 답한 턴: 사진 기다리는 카드 %d장 그대로", len(photo_cards))
+        shortcut, action, actions = None, photo_cards[0], photo_cards
     done = AnswerDone(
         message=message,
         shortcut=shortcut,
@@ -2519,6 +2550,23 @@ async def _search_answer(
     )
     emit(("done", done))
     return body if complete else None
+
+
+async def _photo_waiting(turn: Turn, register: "RegisterDeps") -> list[ActionCard] | None:
+    """돌려받은 카드 중 사진 칸이 비었고 사진이 붙었다고 하지 않은 카드가 있으면 그 카드 전부
+    - 도구 고르기 LLM이 run_card 없이 글만 답한 턴(추가-2 검증 방 2238·2245·2249) : 서버는
+      카드를 버리지 않고 남기기만 함(실행 판단은 LLM)"""
+    priors = turn.priors()
+    if not priors:
+        return None
+    entries = [e for draft in priors if (e := tools.card_entry(draft.tool)) is not None]
+    pets = await register.contexts.get_pets() if any(_uses_pets(e) for e in entries) else []
+    pairs = [(card, draft) for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
+    # files 없음(옛 프론트, 사진 유무 모름)도 빈 사진 칸이면 남김 (2026-12-03 사람 확인 방에서
+    # "수정해 줘"에 글만 답해 카드가 사라짐). 사진이 붙었다고 알려 준 카드만 빼고
+    if not any(_photo_missing(card) and not _photo_attached(card, draft) for card, draft in pairs):
+        return None
+    return [card for card, _ in pairs]
 
 
 def _read_card_extra(body: str, card: ActionCard, said: str, run: bool) -> str:
@@ -4138,7 +4186,43 @@ def _param_unit(entry: "catalog.CatalogEntry", java: str) -> str:
 
 def _photo_missing(card: ActionCard) -> bool:
     # 사진(file) 칸이 빈 카드 : React가 카드에 붙일 칸
-    return any(m in card.params and card.params[m].type == catalog.FILE for m in card.missing)
+    # 필수가 아닌 사진 칸도 카드에 바꿀 값이 그 칸뿐이면 빈 칸으로 셈(프로필 사진 profilePhoto는
+    # required false라 missing에 안 듦, 2026-12-03 검증 1회차). 되돌리기(profilePhotoReset)면 아님
+    if any(m in card.params and card.params[m].type == catalog.FILE for m in card.missing):
+        return True
+    files = [name for name, param in card.params.items() if param.type == catalog.FILE]
+    if not files or any(card.values.get(name) not in _EMPTY_VALUES for name in files):
+        return False
+    return all(
+        card.values.get(name) in _EMPTY_VALUES
+        for name, param in card.params.items()
+        if param.loc == "body" and param.type != catalog.FILE
+    )
+
+
+# 카드에 고른 값이 없는 것으로 보는 값
+_EMPTY_VALUES = (None, "", False, [], {})
+
+
+def _photo_unattached(card: ActionCard, draft: ActionDraft) -> bool:
+    # 돌려받은 카드의 빈 사진 칸에 사진이 안 붙었음을 프론트가 알려 줌(files, 12-03 frontend-67)
+    # files가 없으면(옛 프론트) 모름 -> 거짓(지금처럼 실행 지시, 사진이 없으면 프론트가 기다림)
+    if draft.files is None:
+        return False
+    if not _photo_missing(card):
+        return False
+    attached = set(draft.files)
+    return any(
+        param.type == catalog.FILE
+        and card.values.get(name) in _EMPTY_VALUES
+        and name not in attached
+        for name, param in card.params.items()
+    )
+
+
+def _photo_attached(card: ActionCard, draft: ActionDraft) -> bool:
+    # 빈 사진 칸이 모두 files에 들어 있음 : 실행 글에 사진 말을 하지 않음
+    return draft.files is not None and _photo_missing(card) and not _photo_unattached(card, draft)
 
 
 def _photo_lines(cards: list[ActionCard]) -> list[str]:
@@ -4431,10 +4515,15 @@ async def _action_answer(
         emit(("done", AnswerDone(message=saved)))
         return
     pets = await register.contexts.get_pets() if any(_uses_pets(e) for e in entries) else []
-    cards = [card for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
+    pairs = [(card, draft) for draft in priors if (card := _prior_card(draft, pets, turn.pet_sn))]
+    cards = [card for card, _ in pairs]
     missing = _missing_lines(cards, numbered=False)
+    # 사진이 안 붙은 빈 사진 칸(files로 앎, frontend-67 ②) : 실행하지 않고 사진을 올려 달라고
+    if any(_photo_unattached(card, draft) for card, draft in pairs):
+        missing = [ACTION_ASK_PHOTO, *missing]
     if missing:
-        ask = await _worded_answer(agent, context, "\n".join(missing), cards, False)
+        kept = [ACTION_ASK_PHOTO] if ACTION_ASK_PHOTO in missing else []
+        ask = await _worded_answer(agent, context, "\n".join(missing), cards, False, lines=kept)
         saved = await _save(repo, turn.room_sn, ask, True, cards)
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
@@ -4449,7 +4538,11 @@ async def _action_answer(
         emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
         return
     logger.info("확인 카드 실행 지시: %s", ", ".join(card.tool for card in cards))
-    run = await _worded_answer(agent, context, _execute_line(cards), cards, True)
+    attached = {id(card) for card, draft in pairs if _photo_attached(card, draft)}
+    line = _execute_line(cards, attached)
+    # 사진이 붙은 카드 : 카드 input에 사진이 안 보여 "값이 없어 실행 전 상태"라고 씀(방 2221)
+    note = CARD_RUN_PHOTO_NOTE if attached else None
+    run = await _worded_answer(agent, context, line, cards, True, note, lines=_photo_kept(line))
     saved = await _save(repo, turn.room_sn, run, True)
     done = AnswerDone(message=saved, action=cards[0], actions=cards, execute=True)
     emit(("done", done))
@@ -4481,11 +4574,14 @@ async def _worded_answer(
     cards: list[ActionCard],
     run: bool,
     note: str | None = None,
+    lines: Sequence[str] = (),
 ) -> str:
     # 도구 LLM이 없으면(테스트·옛 호출) 고정 글 그대로
     if agent is None:
         return draft
-    return await card_message(agent, list(context), draft, cards, run, ANSWER_TEXT_SEC, note=note)
+    return await card_message(
+        agent, list(context), draft, cards, run, ANSWER_TEXT_SEC, note=note, lines=lines
+    )
 
 
 async def _keep_cards(
@@ -4516,9 +4612,55 @@ async def _keep_cards(
     emit(("done", AnswerDone(message=saved, action=cards[0], actions=cards)))
 
 
-def _execute_line(cards: Sequence[ActionCard]) -> str:
+# 사진이 붙은 카드의 바로 실행 글 지시 (2026-12-03 검증, 방 2221 "정해진 값이 없어서 실행 전")
+CARD_RUN_PHOTO_NOTE = (
+    CARD_RUN_NOTE + " 회원이 카드에 사진을 붙였다(사진은 카드 내용에 보이지 않는다). "
+    "사진이나 값이 없다고 말하지 않는다."
+)
+
+
+def _photo_kept(line: str) -> list[str]:
+    # 빈 사진 칸 카드의 "사진과 함께 …할게요." : 글에 사진과 함께 한다는 뜻이 남아야 함
+    # (LLM이 "지금 바로 진행"으로 바꿈, 12-03). 글자 그대로는 아님(추가-2), 대체 글에는 이 줄
+    return [line] if _photo_run(line) else []
+
+
+def _photo_run(line: str) -> bool:
+    # "사진과 함께 …할게요." 줄
+    return line.startswith(ACTION_EXECUTE_PHOTO_MESSAGE.split(ACTION_VERB_ADD)[0])
+
+
+# "2번에 쓸 사진을 올려 주세요." (카드 여럿)
+_PHOTO_ASK_NO = re.compile(re.escape(ACTION_ASK_PHOTO_NO).replace(r"\{no\}", r"(\d+)"))
+# 사진을 올려 달라는 말 : LLM이 자기 말로 씀("사진을 첨부해 주세요", "올려 주시면" 등)
+_PHOTO_ASK_WORDS = re.compile(r"올려|올리|업로드|첨부|붙여|선택해")
+
+
+def _photo_line(line: str) -> bool:
+    return line == ACTION_ASK_PHOTO or _PHOTO_ASK_NO.fullmatch(line) is not None or _photo_run(line)
+
+
+def _photo_line_problem(line: str, flat: str) -> str | None:
+    # 사진 줄의 뜻이 글에 없으면 그 이유 (2026-12-03 추가-2 : 문구 고정 대신 LLM 글 + 막기)
+    if _photo_run(line):
+        # 추가-3 : "사진을 올려 주시면 …할게요." (사진이 붙었는지 모르므로 조건으로)
+        if "사진" in flat and _PHOTO_ASK_WORDS.search(flat) is not None:
+            return None
+        return "사진을 올려 주면 한다는 말을 빠뜨렸다"
+    if not _photo_line(line):
+        return None
+    if "사진" not in flat or _PHOTO_ASK_WORDS.search(flat) is None:
+        return "사진을 올려 달라는 말을 빠뜨렸다"
+    numbered = _PHOTO_ASK_NO.fullmatch(line)
+    if numbered is not None and f"{numbered[1]}번" not in flat:
+        return f"{numbered[1]}번 카드의 사진을 올려 달라는 말을 빠뜨렸다"
+    return None
+
+
+def _execute_line(cards: Sequence[ActionCard], attached: AbstractSet[int] = frozenset()) -> str:
     # 실행 지시 글 : "등록할게요."(동사는 카드 종류, 사진 칸만 빈 카드가 있으면 "사진과 함께 …")
-    photo = any(_photo_missing(card) for card in cards)
+    # attached : 사진이 붙은 것을 프론트가 알려 준 카드(id), 사진 말을 하지 않음 (2026-12-03)
+    photo = any(_photo_missing(card) and id(card) not in attached for card in cards)
     return _worded(ACTION_EXECUTE_PHOTO_MESSAGE if photo else ACTION_EXECUTE_MESSAGE, cards)
 
 
@@ -4528,6 +4670,10 @@ def runs_now(cards: Sequence[ActionCard], text: str, run_now: bool) -> bool:
     - 서버 막기 : 제안·허락 물음("잡아 둘까?")이 아니고 말로 물을 빈 칸(같은 이름 반려동물 포함)이
       없을 때. 삭제 카드는 삭제 동사가 든 말일 때만(섞이면 "진행"도)"""
     if not cards or not run_now or rules.asks_whether(text):
+        return False
+    # 사진이 필요한 카드는 이번 메시지에 사진이 붙었을 때([사진] 턴)만 (2026-12-03 추가-1) :
+    # 첫 턴은 사진이 이 메시지로만 들어가므로 아니면 사진이 없음 -> 카드에서 받음
+    if any(_photo_missing(card) for card in cards) and not text.lstrip().startswith(IMAGE_MARK):
         return False
     return not _missing_lines(list(cards)) and _delete_confirmed(cards, text)
 
@@ -4549,6 +4695,10 @@ _CARD_DONE = re.compile(r"(기록|등록|저장|수정|삭제|변경|추가|완�
 _CARD_CHECK = re.compile(r"확인해주세요|확인하고|확인부탁")
 # 빈 칸 되물음 글 끝의 대신 하겠다는 말 (2026-12-01 자율성 ③ ⑪ "채워 드릴게요"·"보여 드릴게요")
 _CARD_PROMISE_END = re.compile(r"(드릴|할|둘)게요[.!~]*$")
+# 바로 실행 글의 사진 올리기 말 (2026-12-03 검증 1회차 방 2186 "사진을 올려 주시면")
+_CARD_UPLOAD = re.compile(r"올려주|올리시|올리면|올려야")
+# 글에 섞인 글 지시 말 (2026-12-03 frontend-67 ② "앞 대화 흐름에 맞춰 … '…할게요'꼴로…")
+_CARD_LEAK = re.compile(r"꼴로|꼴의|초안|지시문|지시대로")
 
 
 # 분석 카드 글 (2026-11-30 추가-1) : 카드 글과 같은 LLM 다시 쓰기, 이 시간이 넘으면 고정 글
@@ -4644,18 +4794,20 @@ async def card_message(
         if problem is None:
             return text
         logger.info("카드 글: 다시 쓸 글 (%s)", problem)
-    return _card_facts(cards, facts)
+    return _card_facts(cards, facts, lines)
 
 
-def _card_facts(cards: list[ActionCard], facts: list[str] | None) -> str:
+def _card_facts(cards: list[ActionCard], facts: list[str] | None, lines: Sequence[str] = ()) -> str:
     # LLM 글을 끝내 못 받은 글 : 사실 줄만(고정 안내 문장 없이). 카드 없는 안내 글은 일시 오류
+    # lines : 글자 그대로 둘 줄은 요약 줄 뒤에 남김("사진과 함께 수정할게요.", 12-03 검증 2회차)
     if facts is not None:
         logger.info("카드 글: 사실 줄만 %d줄", len(facts))
         return "\n".join(facts)
-    if not cards:
+    if not cards and not lines:
         raise CardTextError("카드 없는 안내 글을 쓰지 못함")
     logger.info("카드 글: 카드 요약 줄만")
-    return "\n".join(_summary_lines(cards))
+    summary = _summary_lines(cards)
+    return "\n".join([*summary, *(line for line in lines if line not in summary)])
 
 
 def _card_text_keeps(
@@ -4690,14 +4842,33 @@ def _card_text_problem(
     if english:
         return f"초안에 없는 영어 '{english[0]}'을 썼다"
     kept = text.splitlines()
-    changed = [line for line in lines if line not in kept]
-    if changed:
-        return f"글자 그대로 둘 줄 '{changed[0]}'을 고쳤다"
+    for line in lines:
+        # 사진 줄은 고정 글이 아님 : 뜻(사진을 올려 달라는 말·사진과 함께)만 봄 (2026-12-03 추가-2)
+        photo_problem = _photo_line_problem(line, flat)
+        if photo_problem is not None:
+            return photo_problem
+        if not _photo_line(line) and line not in kept:
+            return f"글자 그대로 둘 줄 '{line}'을 고쳤다"
+    leak = _CARD_LEAK.search(flat)
+    if leak and not _CARD_LEAK.search("".join(draft.split())):
+        return f"글 쓰는 지시('{leak[0]}')를 회원에게 보이는 글에 옮겼다(지시 말 없이 쓴다)"
     if run:
         if _CARD_DONE.search(flat) is not None:
             return "아직 실행 전인데 이미 끝난 일로 썼다"
         if _CARD_CHECK.search(flat) and not _CARD_CHECK.search("".join(draft.split())):
             return "바로 실행하는데 내용을 확인해 달라고 썼다"
+        if _CARD_UPLOAD.search(flat) and not _CARD_UPLOAD.search("".join(draft.split())):
+            return "초안에 없는 사진을 올려 달라는 말을 썼다(초안대로 쓴다)"
+        # 사진 칸이 빈 카드는 사진이 붙어야 실행됨 : 초안에 없는 "지금 바로"를 막음(검증 2회차)
+        photo = any(_photo_missing(card) for card in cards)
+        plain = "".join(draft.split())
+        if photo and "지금바로" in flat and "지금바로" not in plain:
+            return "초안에 없는 '지금 바로'를 썼다(초안대로 쓴다)"
+        # 사진 안 붙은 "사진을 올려 주시면 …" 실행 : 프론트가 카드에서 사진부터 받음, "바로"는 모순
+        # (2026-12-03 사람 확인 "사진과 함께 프로필 수정을 바로 진행할게요.", 추가-2 뒤)
+        run_photo = any(_photo_run(line) for line in draft.splitlines())
+        if run_photo and "바로" in flat and "바로" not in plain:
+            return "사진을 먼저 받아야 하는데 '바로'를 썼다(사진을 올려 주면 한다고 쓴다)"
         return None
     plain_draft = "".join(draft.split())
     # 카드 없는 안내 글(취소 말 응답·대상 못 찾음 등)은 옛 틀 문장만 막음

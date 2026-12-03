@@ -223,5 +223,5 @@ def test_사진_칸만_빈_카드에_확인_말이면_사진_안내_문구_없�
     done = events(send(client, room, "등록해 줘", lesion_action()))[-1][1]
 
     assert done["execute"] is True
-    assert done["message"]["cnvrsCn"] == "사진과 함께 등록할게요."
+    assert done["message"]["cnvrsCn"] == "사진을 올려 주시면 등록할게요."
     assert "사진이 없으면" not in done["message"]["cnvrsCn"]
