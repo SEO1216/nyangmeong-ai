@@ -22,6 +22,7 @@ from app.chat.clients import (
     CARD_ASK_FREE_NOTE,
     CARD_ASK_MISSING_NOTE,
     CARD_ASK_NOTE,
+    CARD_ASK_PHOTO_NOTE,
     CARD_GUIDE_NOTE,
     CARD_RETRY_NOTE,
     CARD_RUN_NOTE,
@@ -4275,9 +4276,11 @@ def action_ask_message(card: ActionCard | list[ActionCard], said: str = "") -> s
     # 2026-11-30 추가-1 : "이렇게 할까요?" 첫 줄 없이 요약 줄부터
     lines = [summary]
     lines += _rounded_lines(cards, said)
-    lines += _photo_lines(cards)
+    photo = _photo_lines(cards)
+    lines += photo
     missing = _missing_lines(cards)
-    lines.extend(missing or [_confirm_line(cards)])
+    # 2026-12-04 추가-2 : 사진 칸이 빈 카드는 확인 말 없이 사진만(확인은 빈 칸 없을 때)
+    lines.extend(missing or ([] if photo else [_confirm_line(cards)]))
     return "\n".join(lines)
 
 
@@ -4766,6 +4769,9 @@ async def card_message(
         # 추가-3 : 삭제가 아닌 확인 카드 글은 따옴표 확인 말 없이 자연스럽게 묻게
         # 빈 칸이 있으면 확인 대신 빈 칸을 묻게 (2026-11-30 ⑨)
         note = CARD_ASK_MISSING_NOTE if _missing_lines(cards) else CARD_ASK_FREE_NOTE
+        # 2026-12-04 추가-2 : 사진 칸만 빈 카드는 확인 대신 사진만 달라고
+        if note is CARD_ASK_FREE_NOTE and any(_photo_missing(card) for card in cards):
+            note = CARD_ASK_PHOTO_NOTE
     if not run and len(cards) > 1 and _CARD_NO.search(draft):
         # frontend-99 (2026-12-01) : 글에 카드 번호를 쓰면 번호 요약 줄도 글자 그대로 남김
         kept = draft.splitlines()
@@ -4896,7 +4902,16 @@ def _card_text_problem(
         return "빈 칸 값을 묻지 않고 '…드릴게요'처럼 대신 하겠다는 말로 끝냈다"
     if cards and _CARD_PROMISE.search(flat) and not _CARD_PROMISE.search(plain_draft):
         return "아직 확인 전인데 '…할게요'처럼 하겠다고 썼다"
+    # 2026-12-04 추가-1·2 : 빈 칸(사진 칸 포함)이 있으면 확인해 달라는 말 없이 빈 칸만
+    if _missing_lines(cards) or any(_photo_missing(card) for card in cards):
+        if _CARD_CHECK.search(flat) and not _CARD_CHECK.search(plain_draft):
+            return "빈 칸이 있는데 내용을 확인해 달라고 썼다(빈 칸 값만 묻는다)"
+        if _CARD_CONFIRM.search(flat) and not _CARD_CONFIRM.search(plain_draft):
+            return "빈 칸이 있는데 '맞으면 말해 달라'고 확인을 물었다(빈 칸 값만 묻는다)"
     if _missing_lines(cards):
+        # 추가-1 검증 1회차(방 2272) : 요약 줄만 쓰고 빈 칸 값을 묻는 말이 빠짐
+        if _CARD_ASK_REPEAT[1].search(plain_draft) and not _CARD_ASK_ANY.search(flat):
+            return "빈 칸 값을 묻는 말을 빠뜨렸다(빈 칸 값을 말로 알려 달라고 묻는다)"
         # frontend-99 ③ (2026-12-01) : 비어 있다는 말·묻는 말을 초안보다 많이 되풀이
         for words in _CARD_ASK_REPEAT:
             if len(words.findall(flat)) > max(len(words.findall(plain_draft)), 1):
@@ -4919,6 +4934,10 @@ def _below_list(text: str) -> bool:
 _CARD_NO = re.compile(r"(?<!\d)\d+번")
 # 빈 칸 되물음에서 한 번만 쓸 말(띄어쓰기 없앤 글 기준)
 _CARD_ASK_REPEAT = (re.compile("비어있"), re.compile("알려|말씀해"))
+# 빈 칸 카드 글의 확인 말 "아래 내용이 맞으면 말씀해 주세요" (2026-12-04 추가-2, 방 2285)
+_CARD_CONFIRM = re.compile(r"맞으면|맞다면")
+# 빈 칸 값을 묻는 말(추가-1 검증 1회차) : "알려 주세요"·"말해 주세요"·물음표
+_CARD_ASK_ANY = re.compile(r"알려|말씀|말해|\?")
 
 
 def _has_number(flat: str, token: str) -> bool:

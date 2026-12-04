@@ -78,6 +78,8 @@ QUIET = frozenset(
         "CARD_GUIDE_NOTE",
         "CARD_ASK_FREE_NOTE",
         "CARD_ASK_MISSING_NOTE",
+        # 사진 칸만 빈 확인 카드 글 지시 (2026-12-04 추가-2)
+        "CARD_ASK_PHOTO_NOTE",
         "CARD_RETRY_NOTE",
         "CARD_ASK_NOTE",
         "CARD_RUN_NOTE",
