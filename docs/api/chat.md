@@ -82,7 +82,7 @@ React가 부르는 `/ai/**` API다. 공통 규칙은 `docs/api/README.md`에 있
 | cnvrsCn | String | N | 보낼 메시지. 공백만 불가, 1~1,000자. 생략·null이면 저장 없이 방의 마지막 사용자 메시지에 답한다 | AIM-011 입력창, AIM-002-07 |
 | draft | RegisterDraft | N | 가장 최근 등록 카드(되물음 포함). React가 `done.card`를 그대로 돌려보낸다(출력 전용 필드는 무시). Python은 초안을 저장하지 않는다 | AIM-012-05·10 |
 | action | `{tool: String, input: Object, targetText?: String}` | N | 삭제 카드는 `targetText`도 그대로 돌려보낸다(2026-11-25). 가장 최근 확인 카드(ACTION)의 `tool`과 `input`(회원이 카드에서 고친 값 포함). `draft`와 따로 둔다(등록 카드 계약 그대로). Python은 카드를 저장 글 끝 숨은 줄로만 남긴다(대화 상세 `pendingActions`, 2026-12-01). 같은 도구를 다시 고르면 이 `input`이 바탕(Java 규칙 밖 값·목록 밖 칸은 버림) | AIM-012(2단계 쓰기) |
-| actions | `[{tool: String, input: Object, targetText?: String}]` | N | 가장 최근 확인 카드 목록(`done.actions` 그대로, 최대 3개, 넘으면 400 `INVALID_REQUEST`). 있으면 `action` 대신 쓴다. 프론트가 옮긴 뒤 `action`은 지운다(2026-11-19 한 메시지 여러 명령 ②) | AIM-012(2단계 쓰기) |
+| actions | `[{tool: String, input: Object, targetText?: String, files?: String[]}]` | N | 가장 최근 확인 카드 목록(`done.actions` 그대로, 최대 3개, 넘으면 400 `INVALID_REQUEST`). 있으면 `action` 대신 쓴다. 프론트가 옮긴 뒤 `action`은 지운다(2026-11-19 한 메시지 여러 명령 ②). `files`(2026-12-03, frontend-67 합의, 최대 10개): 그 카드에 회원·React가 사진을 붙인 파일 칸의 Java 이름(사진 자체는 안 보냄), 붙인 사진이 없으면 `[]`. 확인 말에 빈 사진 칸이 `files`에 있으면 `execute: true`·"등록할게요."(사진 말 없음), 없으면 `execute` 없이 카드를 두고 "사진은 아래에서 올려 주세요.". 칸을 빼면(옛 프론트) 지금처럼 `execute: true`·"사진과 함께 등록할게요." | AIM-012(2단계 쓰기) |
 
 ### MessageEvent
 쓰는 API: POST /ai/conversations/{aiCnvrsRoomSn}/messages (응답 본문)
